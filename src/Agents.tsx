@@ -1,24 +1,25 @@
-import {ticketStatusLabel} from './model';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
-import { Bot, Check, ChevronDown, Copy, ExternalLink, FolderGit2, KeyRound, LoaderCircle, LogIn, MessageSquare, Plus, RefreshCw, Send, Settings2, Trash2, Unplug, UserRound, X } from 'lucide-react';
-import { agentSchema, now, providerInfo, uid } from './model';
-import type { Agent, Conversation } from './model';
-import { accountLogin, accountProviders, accountStatus, accountTools, deleteAgentKey, errorText, fetchModels, keyStatus, native, openLink, sendChat, setAgentKey, usesAccount } from './bridge';
+import { Bot, Check, ChevronDown, ExternalLink, FolderGit2, HardDrive, KeyRound, LoaderCircle, LogIn, MessageSquare, Plus, RefreshCw, Settings2, Trash2, Unplug, UserRound, X } from 'lucide-react';
+import { agentSchema, providerInfo, uid } from './model';
+import type { Agent } from './model';
+import { accountLogin, accountProviders, accountStatus, accountTools, deleteAgentKey, errorText, fetchModels, keyStatus, localStatus, native, openLink, setAgentKey, usesAccount } from './bridge';
 import type { AccountStatus } from './bridge';
+import { clearChatError, projectContext, sendChatMessage, stopChat, useChats } from './chat';
+import { Composer, Transcript } from './ChatParts';
+import { LocalModelPanel } from './LocalModel';
 import { useStore } from './store';
 import { Badge, Brand, Button, Field, IconButton, Modal, Select } from './ui';
 import './agents.css';
 
 const providers = Object.keys(providerInfo) as Agent['provider'][];
-const contextMarker = '\n\n--- Contexte EpiDesk partagé ---\n';
-const requestIds = new Map<string, string>();
-const requestListeners = new Set<() => void>();
-const emitRequests = () => requestListeners.forEach(listener => listener());
-function createAgent(provider: Agent['provider'] = 'openai'): Agent {
-  return { id: uid(), provider, name: providerInfo[provider].name, endpoint: providerInfo[provider].endpoint, model: '', color: providerInfo[provider].color, connection: supportsAccount(provider) ? 'account' : 'api', system: 'Tu es un mentor informatique. Réponds en français, de manière claire et concise. Aide-moi à comprendre, construire et déboguer mes projets.' };
-}
 const supportsAccount = (provider: Agent['provider']) => (accountProviders as readonly string[]).includes(provider);
+const defaultName = (provider: Agent['provider']) => provider === 'local' ? 'Bonsai' : providerInfo[provider].name;
+const providerHint: Record<Agent['provider'], string> = { openai: 'Ton compte ChatGPT ou une clé API', anthropic: 'Ton compte Claude ou une clé API', gemini: 'Ton compte Google ou une clé API', ollama: 'Modèles locaux', compatible: 'LM Studio, Mistral…', local: 'Bonsai sur ton ordinateur, hors ligne' };
+const ProviderMark = ({ provider, size }: { provider: Agent['provider']; size: number }) => providerInfo[provider].brand ? <Brand name={providerInfo[provider].brand} size={size} /> : provider === 'local' ? <HardDrive size={size} /> : <Bot size={size} />;
+export function createAgent(provider: Agent['provider'] = 'openai'): Agent {
+  return { id: uid(), provider, name: defaultName(provider), endpoint: providerInfo[provider].endpoint, model: '', color: providerInfo[provider].color, connection: supportsAccount(provider) ? 'account' : 'api', thinking: false, system: 'Tu es un mentor informatique. Réponds en français, de manière claire et concise. Aide-moi à comprendre, construire et déboguer mes projets.' };
+}
 
 // Sign-in with the user's own subscription through the official tool (Codex, Claude Code, Gemini CLI).
 function AccountPanel({ provider }: { provider: Agent['provider'] }) {
@@ -56,24 +57,6 @@ function validateEndpoint(agent: Agent) {
   const official: Partial<Record<Agent['provider'], string>> = { openai: 'api.openai.com', anthropic: 'api.anthropic.com', gemini: 'generativelanguage.googleapis.com' };
   if (official[agent.provider] && url.hostname !== official[agent.provider]) throw new Error('Pour un autre serveur, choisis « Compatible ».');
 }
-async function copyText(text: string) { await navigator.clipboard.writeText(text); }
-
-function MessageBody({ text }: { text: string }) {
-  const { toast } = useStore();
-  const splitAt = text.indexOf(contextMarker);
-  const body = splitAt >= 0 ? text.slice(0, splitAt) : text;
-  const context = splitAt >= 0 ? text.slice(splitAt + contextMarker.length) : '';
-  const pieces = body.split(/(```[\s\S]*?```)/g);
-  return <>
-    {pieces.map((piece, i) => {
-      if (!piece.startsWith('```') || !piece.endsWith('```')) return <div className="agent-message-text" key={i}>{piece}</div>;
-      const code = piece.slice(3, -3), line = code.indexOf('\n'), language = line >= 0 ? code.slice(0, line).trim() : '';
-      const content = line >= 0 ? code.slice(line + 1) : code;
-      return <div className="agent-code" key={i}><div><span>{language || 'Code'}</span><IconButton label="Copier le code" onClick={() => { void copyText(content).then(() => toast('Code copié')).catch(() => toast('Copie impossible', true)); }}><Copy size={13}/></IconButton></div><pre><code>{content}</code></pre></div>;
-    })}
-    {context && <details className="agent-shared-context"><summary><FolderGit2 size={13}/> Contexte du projet partagé</summary><pre>{context}</pre></details>}
-  </>;
-}
 
 function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: () => void; onSaved: (agent: Agent) => void }) {
   const { data, update, toast } = useStore();
@@ -81,22 +64,23 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
   const [draft, setDraft] = useState(initial), [key, setKey] = useState(''), [hasKey, setHasKey] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [models, setModels] = useState<string[]>([]), [showAdvanced, setShowAdvanced] = useState(false);
   const [removeKey, setRemoveKey] = useState(false);
+  const isLocal = draft.provider === 'local';
   const bindingChanged = initial.provider !== draft.provider || initial.endpoint.replace(/\/+$/, '') !== draft.endpoint.replace(/\/+$/, '');
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     let active = true;
     setHasKey(false);
-    if (existing && !bindingChanged) void keyStatus(initial).then(value => { if (active) setHasKey(value); }).catch(() => {});
+    if (existing && !bindingChanged && initial.provider !== 'local') void keyStatus(initial).then(value => { if (active) setHasKey(value); }).catch(() => {});
     return () => { active = false; };
   }, [existing, initial, bindingChanged]);
   function changeProvider(provider: Agent['provider']) {
     const info = providerInfo[provider];
-    setDraft(a => ({ ...a, provider, endpoint: info.endpoint, model: '', color: info.color, connection: supportsAccount(provider) ? a.connection : 'api', name: providers.some(p => providerInfo[p].name === a.name) ? info.name : a.name }));
+    setDraft(a => ({ ...a, provider, endpoint: info.endpoint, model: '', color: info.color, connection: supportsAccount(provider) ? a.connection : 'api', name: providers.some(p => defaultName(p) === a.name) ? defaultName(provider) : a.name }));
     setModels([]); setError(''); setKey('');
   }
   const account = draft.connection === 'account' && supportsAccount(draft.provider);
-  function parseDraft() { const parsed = agentSchema.parse({ ...draft, name: draft.name.trim(), endpoint: draft.endpoint.trim().replace(/\/+$/, ''), model: draft.model.trim(), connection: account ? 'account' : 'api' }); if (!account) validateEndpoint(parsed); return parsed; }
+  function parseDraft() { const parsed = agentSchema.parse({ ...draft, name: draft.name.trim(), endpoint: isLocal ? providerInfo.local.endpoint : draft.endpoint.trim().replace(/\/+$/, ''), model: draft.model.trim(), connection: account ? 'account' : 'api' }); if (!account && !isLocal) validateEndpoint(parsed); return parsed; }
   async function loadModels() {
     setBusy(true); setError('');
     try {
@@ -112,7 +96,7 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
     try {
       const agent = parseDraft();
       if (!existing && data.agents.length >= 100) throw new Error('Limite de 100 agents atteinte.');
-      if (!account && key.trim()) await setAgentKey(agent, key.trim());
+      if (!account && !isLocal && key.trim()) await setAgentKey(agent, key.trim());
       if (existing && bindingChanged) await deleteAgentKey(initial);
       update(prev => ({ ...prev, agents: existing ? prev.agents.map(a => a.id === agent.id ? agent : a) : [...prev.agents, agent] }));
       toast(existing ? 'Agent mis à jour' : 'Agent ajouté'); onSaved(agent); onClose();
@@ -129,7 +113,7 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
     <form className="agent-editor" onSubmit={save}>
       <div className="agent-provider-picker" role="group" aria-label="Fournisseur">
         {providers.map(provider => <button type="button" className={draft.provider === provider ? 'selected' : ''} key={provider} disabled={busy} onClick={() => changeProvider(provider)} aria-pressed={draft.provider === provider}>
-          {providerInfo[provider].brand ? <Brand name={providerInfo[provider].brand} size={24}/> : <Bot size={24}/>}
+          <ProviderMark provider={provider} size={24} />
           <span>{providerInfo[provider].name}</span>
         </button>)}
       </div>
@@ -137,9 +121,11 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
       {account && <AccountPanel provider={draft.provider} />}
       <div className="form-grid">
         <Field label="Nom"><input className="input" value={draft.name} onChange={e => setDraft(a => ({ ...a, name: e.target.value }))} required maxLength={60} autoFocus disabled={busy}/></Field>
-        <Field label="Modèle"><input className="input" value={draft.model} onChange={e => setDraft(a => ({ ...a, model: e.target.value }))} placeholder={account ? 'Par défaut (laisser vide)' : 'Identifiant du modèle'} maxLength={150} disabled={busy}/><>{models.length > 0 && <Select label="Modèles disponibles" value={draft.model} options={[{ value: '', label: 'Choisir un modèle' }, ...models.map(model => ({ value: model, label: model }))]} onChange={model => setDraft(a => ({ ...a, model }))} disabled={busy}/>}</></Field>
+        {!isLocal && <Field label="Modèle"><input className="input" value={draft.model} onChange={e => setDraft(a => ({ ...a, model: e.target.value }))} placeholder={account ? 'Par défaut (laisser vide)' : 'Identifiant du modèle'} maxLength={150} disabled={busy}/><>{models.length > 0 && <Select label="Modèles disponibles" value={draft.model} options={[{ value: '', label: 'Choisir un modèle' }, ...models.map(model => ({ value: model, label: model }))]} onChange={model => setDraft(a => ({ ...a, model }))} disabled={busy}/>}</></Field>}
       </div>
-      {!account && <><Field label="Adresse API"><input className="input agent-mono-input" type="url" required value={draft.endpoint} onChange={e => { setDraft(a => ({ ...a, endpoint: e.target.value })); setModels([]); }} disabled={busy} maxLength={2048}/></Field>
+      {isLocal && <><LocalModelPanel model={draft.model} onModel={model => setDraft(a => ({ ...a, model }))} disabled={busy} />
+        <label className="settings-switch-row agent-thinking-switch"><span><strong>Réfléchir avant de répondre</strong><small>Plus lent, utile pour les questions difficiles. Désactivé : réponses directes.</small></span><input className="settings-switch" type="checkbox" role="switch" checked={draft.thinking} onChange={e => setDraft(a => ({ ...a, thinking: e.target.checked }))} disabled={busy} /></label></>}
+      {!account && !isLocal && <><Field label="Adresse API"><input className="input agent-mono-input" type="url" required value={draft.endpoint} onChange={e => { setDraft(a => ({ ...a, endpoint: e.target.value })); setModels([]); }} disabled={busy} maxLength={2048}/></Field>
       <Field label="Clé API" hint={draft.provider === 'ollama' ? 'Facultative pour un modèle local.' : 'L’API est distincte de ton abonnement web.'}>
         <div className="agent-key-row"><KeyRound size={17}/><input className="input" type="password" autoComplete="off" spellCheck={false} placeholder={hasKey ? 'Clé enregistrée · laisser vide pour la garder' : 'Clé API'} value={key} onChange={e => { setKey(e.target.value); setModels([]); }} maxLength={4096} disabled={busy}/>{hasKey && <IconButton label="Retirer la clé API" disabled={busy} onClick={() => setRemoveKey(true)}><Trash2 size={16}/></IconButton>}</div>
       </Field>
@@ -154,70 +140,54 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
   </Modal>;
 }
 
-export function Agents() {
-  const { data, update, toast } = useStore();
+export function Agents({ open }: { open?: { agentId: string; id: string } }) {
+  const { data, update, toast } = useStore(), { running, failures } = useChats();
   const [selectedAgentId, setSelectedAgentId] = useState(data.agents[0]?.id ?? ''), [conversationId, setConversationId] = useState<string | null>(null);
   const [editor, setEditor] = useState<Agent | null>(null), [remove, setRemove] = useState<{ type: 'agent' | 'conversation'; id: string } | null>(null);
-  const [text, setText] = useState(''), [projectId, setProjectId] = useState(''), [requestError, setRequestError] = useState<{ conversationId: string; text: string } | null>(null);
+  const [text, setText] = useState(''), [projectId, setProjectId] = useState('');
   const [testState, setTestState] = useState<Record<string, 'testing' | 'success' | 'error'>>({});
-  const [, refreshRequests] = useState(0);
-  const transcript = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), submitGuard = useRef(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const agent = data.agents.find(a => a.id === selectedAgentId) ?? data.agents[0];
   const conversations = data.conversations.filter(c => c.agentId === agent?.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const conversation = data.conversations.find(c => c.id === conversationId && c.agentId === agent?.id);
-  const isPending = agent ? requestIds.has(agent.id) : false;
-  const thisPending = isPending && requestIds.get(agent.id) === conversation?.id;
+  const request = agent ? running.get(agent.id) : undefined, isPending = !!request;
+  const writing = request && request.conversationId === conversation?.id ? request : undefined;
   const project = data.projects.find(p => p.id === projectId);
   const contextTickets = project ? data.tickets.filter(t => t.projectId === project.id) : [];
-  useEffect(() => { const listener = () => refreshRequests(n => n + 1); requestListeners.add(listener); return () => { requestListeners.delete(listener); }; }, []);
-  useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: data.settings.reduceMotion ? 'auto' : 'smooth' }); }, [conversation?.messages.length, conversation?.id, thisPending, data.settings.reduceMotion]);
+  // The search palette can open a precise conversation.
+  useEffect(() => { if (open && data.agents.some(a => a.id === open.agentId)) { setSelectedAgentId(open.agentId); setConversationId(open.id); setText(''); } }, [open?.agentId, open?.id]);
   function selectAgent(id: string) {
-    setSelectedAgentId(id); setText(''); setProjectId(''); setRequestError(null);
+    setSelectedAgentId(id); setText(''); setProjectId('');
     setConversationId(data.conversations.filter(c => c.agentId === id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id ?? null);
   }
-  function newConversation() { setConversationId(null); setText(''); setRequestError(null); composer.current?.focus(); }
+  function newConversation() { setConversationId(null); setText(''); composer.current?.focus(); }
   async function testConnection(value: Agent) {
     setTestState(s => ({ ...s, [value.id]: 'testing' }));
     try {
       if (usesAccount(value)) { const status = await accountStatus(value.provider); if (!status.installed) throw new Error(`${status.tool} n’est pas installé`); if (status.logged_in === false) throw new Error(`${status.tool} n’est pas connecté à ton compte`); setTestState(s => ({ ...s, [value.id]: 'success' })); toast(`Compte connecté via ${status.tool}`); return; }
+      if (value.provider === 'local') { const status = await localStatus(); if (!status.server) throw new Error('llama-server est introuvable : ouvre la configuration de l’agent'); if (!status.models.some(file => file.name === value.model)) throw new Error('Le modèle choisi n’est pas sur cet ordinateur'); setTestState(s => ({ ...s, [value.id]: 'success' })); toast(status.running === value.model ? 'Modèle local chargé' : 'Modèle local prêt à démarrer'); return; }
       const models = await fetchModels(value); setTestState(s => ({ ...s, [value.id]: 'success' })); toast(`API accessible · ${models.length} modèles`); }
     catch (e) { setTestState(s => ({ ...s, [value.id]: 'error' })); toast(errorText(e), true); }
   }
-  function projectContext() {
-    if (!project) return '';
-    return `${contextMarker}Projet : ${project.name}\n${project.description}${contextTickets.length ? '\nTickets :\n' + contextTickets.slice(0, 20).map(t => `- [${ticketStatusLabel(t.status,data)}] ${t.title}${t.description ? ': ' + t.description.slice(0, 400) : ''}`).join('\n') : ''}`;
-  }
-  async function send(retry = false) {
-    if (!agent || isPending || submitGuard.current || (!retry && !text.trim())) return;
+  function send(retry = false) {
+    if (!agent || isPending || (!retry && !text.trim())) return;
     if (!agent.model.trim() && !usesAccount(agent)) { setEditor(agent); toast('Choisis un modèle pour cet agent', true); return; }
-    if (conversation && conversation.messages.length >= 100 && !retry) { toast('Ouvre une nouvelle conversation pour continuer.', true); return; }
-    if (!conversation && data.conversations.length >= 1000) { toast('Supprime une ancienne conversation avant de continuer.', true); return; }
-    submitGuard.current = true;
-    const current: Conversation = conversation ?? { id: uid(), agentId: agent.id, title: text.trim().slice(0, 60), messages: [], updatedAt: now() };
-    const messages: Conversation['messages'] = retry ? current.messages : [...current.messages, { id: uid(), role: 'user', content: text.trim() + projectContext(), at: now() }];
-    if (!messages.length) { submitGuard.current = false; return; }
-    setConversationId(current.id); setRequestError(null); requestIds.set(agent.id, current.id); emitRequests();
-    if (!retry) {
-      update(prev => ({ ...prev, conversations: conversation ? prev.conversations.map(c => c.id === current.id ? { ...c, messages, updatedAt: now() } : c) : [{ ...current, messages }, ...prev.conversations] }));
-      setText('');
-    }
-    try {
-      const answer = await sendChat(agent, messages);
-      update(prev => ({ ...prev, conversations: prev.conversations.map(c => c.id === current.id ? { ...c, messages: [...c.messages, { id: uid(), role: 'assistant' as const, content: answer, at: now() }], updatedAt: now() } : c) }));
-    } catch (e) { setRequestError({ conversationId: current.id, text: errorText(e) }); toast(errorText(e), true); }
-    finally { requestIds.delete(agent.id); emitRequests(); submitGuard.current = false; }
+    const id = sendChatMessage({ agent, conversation, text, context: projectContext(data, projectId), retry, data, update, toast });
+    if (id) { setConversationId(id); if (!retry) setText(''); }
   }
   async function confirmRemove() {
     if (!remove) return;
     if (remove.type === 'conversation') {
       const value = data.conversations.find(c => c.id === remove.id);
-      if (value && requestIds.get(value.agentId) === value.id) return;
+      if (!value || running.get(value.agentId)?.conversationId === value.id) return;
       update(prev => ({ ...prev, conversations: prev.conversations.filter(c => c.id !== remove.id) }));
       if (conversationId === remove.id) setConversationId(null);
-      toast('Conversation supprimée'); setRemove(null); return;
+      clearChatError(remove.id);
+      toast('Conversation supprimée', false, { label: 'Annuler', run: () => update(prev => prev.conversations.some(c => c.id === value.id) || !prev.agents.some(a => a.id === value.agentId) || prev.conversations.length >= 1000 ? prev : { ...prev, conversations: [value, ...prev.conversations] }) });
+      setRemove(null); return;
     }
     const value = data.agents.find(a => a.id === remove.id);
-    if (!value || requestIds.has(value.id)) return;
+    if (!value || running.has(value.id)) return;
     try {
       await deleteAgentKey(value);
       update(prev => ({ ...prev, agents: prev.agents.filter(a => a.id !== value.id), conversations: prev.conversations.filter(c => c.agentId !== value.id) }));
@@ -230,26 +200,22 @@ export function Agents() {
     <div className="page-head"><div><h1>Agents</h1></div><Button variant="primary" onClick={() => setEditor(createAgent())}><Plus size={17}/> Ajouter un agent</Button></div>
     <div className="agent-web-shortcuts" aria-label="Applications web"><span>Web</span>{links.map(link => <button key={link.name} onClick={() => { void openLink(link.url).catch(e => toast(errorText(e), true)); }}><Brand name={link.brand} size={15}/>{link.name}</button>)}</div>
     {!agent ? <>
-      <div className="agent-provider-grid">{providers.map(provider => <button className="panel agent-provider-card" key={provider} onClick={() => setEditor(createAgent(provider))} style={{ '--agent-accent': providerInfo[provider].color } as CSSProperties}><div className="agent-provider-card-icon">{providerInfo[provider].brand ? <Brand name={providerInfo[provider].brand} size={30}/> : <Bot size={30}/>}</div><strong>{providerInfo[provider].name}</strong><span>{provider === 'ollama' ? 'Modèles locaux' : provider === 'compatible' ? 'LM Studio, Mistral…' : provider === 'openai' ? 'Ton compte ChatGPT ou une clé API' : provider === 'anthropic' ? 'Ton compte Claude ou une clé API' : 'Ton compte Google ou une clé API'}</span><Plus size={16}/></button>)}</div>
+      <div className="agent-provider-grid">{providers.map(provider => <button className="panel agent-provider-card" key={provider} onClick={() => setEditor(createAgent(provider))} style={{ '--agent-accent': providerInfo[provider].color } as CSSProperties}><div className="agent-provider-card-icon"><ProviderMark provider={provider} size={30} /></div><strong>{providerInfo[provider].name}</strong><span>{providerHint[provider]}</span><Plus size={16}/></button>)}</div>
     </> : <>
-      <div className="agent-tabs" role="group" aria-label="Tes agents">{data.agents.map(value => <button className={`agent-tab ${agent.id === value.id ? 'active' : ''}`} key={value.id} aria-pressed={agent.id === value.id} onClick={() => selectAgent(value.id)}>{providerInfo[value.provider].brand ? <Brand name={providerInfo[value.provider].brand} size={19}/> : <Bot size={19}/>}<span>{value.name}</span>{requestIds.has(value.id) && <LoaderCircle size={13} className="agent-spin"/>}</button>)}</div>
+      <div className="agent-tabs" role="group" aria-label="Tes agents">{data.agents.map(value => <button className={`agent-tab ${agent.id === value.id ? 'active' : ''}`} key={value.id} aria-pressed={agent.id === value.id} onClick={() => selectAgent(value.id)}><ProviderMark provider={value.provider} size={19} /><span>{value.name}</span>{running.has(value.id) && <LoaderCircle size={13} className="agent-spin"/>}</button>)}</div>
       <section className="agent-studio panel">
-        <aside className="agent-history"><div className="agent-history-head"><span>Conversations</span></div><button className={`agent-new-chat ${!conversation ? 'active' : ''}`} onClick={newConversation}><Plus size={16}/> Nouvelle discussion</button><div className="agent-history-list">{conversations.map(value => <div className={`agent-history-item ${conversation?.id === value.id ? 'selected' : ''}`} key={value.id}><button onClick={() => { setConversationId(value.id); setText(''); setRequestError(null); }}><MessageSquare size={14}/><span>{value.title || 'Nouvelle discussion'}</span></button><IconButton label={`Supprimer ${value.title || 'la conversation'}`} onClick={() => setRemove({ type: 'conversation', id: value.id })} disabled={requestIds.get(value.agentId) === value.id}><Trash2 size={13}/></IconButton></div>)}</div></aside>
-        <div className="agent-chat"><header className="agent-chat-head"><div className="agent-chat-avatar" style={{ '--agent-accent': agent.color } as CSSProperties}>{providerInfo[agent.provider].brand ? <Brand name={providerInfo[agent.provider].brand} size={23}/> : <Bot size={23}/>}</div><div><strong>{agent.name}</strong><span>{agent.model || 'Modèle à choisir'}</span></div><div className="spacer"/><button className={`agent-status-test ${testState[agent.id] ?? ''}`} onClick={() => { void testConnection(agent); }} disabled={testState[agent.id] === 'testing' || isPending} title="Vérifier l’accès API sans générer de message">{testState[agent.id] === 'testing' ? <LoaderCircle className="agent-spin" size={13}/> : testState[agent.id] === 'success' ? <Check size={13}/> : <Unplug size={13}/>} {testState[agent.id] === 'success' ? 'API vérifiée' : 'Vérifier'}</button><IconButton label="Configurer cet agent" onClick={() => setEditor(agent)} disabled={isPending}><Settings2 size={18}/></IconButton><IconButton label="Supprimer cet agent" onClick={() => setRemove({ type: 'agent', id: agent.id })} disabled={isPending}><Trash2 size={17}/></IconButton></header>
-          <div className="agent-transcript" ref={transcript} role="log" aria-label="Conversation" aria-live="polite">
-            {!conversation?.messages.length ? <div className="agent-chat-empty"><h2>Nouvelle discussion</h2>{!agent.model && <p>Choisis un modèle pour commencer.</p>}<div className="agent-prompt-grid">{['Explique-moi un concept','Aide-moi à déboguer','Découpe mon projet','Relis mon code'].map((prompt, i) => <button onClick={() => { setText(['Explique-moi simplement le concept suivant : ', 'Aide-moi à comprendre et corriger cette erreur : ', 'Aide-moi à découper mon projet en étapes concrètes.', 'Relis mon code et explique les améliorations possibles : '][i]); composer.current?.focus(); }} key={prompt}>{prompt}</button>)}</div></div> : conversation.messages.map(message => <article key={message.id} className={`agent-message ${message.role}`}><div className="agent-message-meta"><span>{message.role === 'user' ? 'Toi' : agent.name}</span><time>{new Date(message.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</time><IconButton label="Copier le message" onClick={() => { void copyText(message.content).then(() => toast('Message copié')).catch(() => toast('Copie impossible', true)); }}><Copy size={13}/></IconButton></div><MessageBody text={message.content}/></article>)}
-            {thisPending && <div className="agent-thinking"><LoaderCircle size={15} className="agent-spin"/><span>{agent.name} réfléchit…</span></div>}
-            {requestError && requestError.conversationId === conversation?.id && <p className="agent-error" role="alert">{requestError.text}</p>}
-            {!isPending && conversation?.messages.at(-1)?.role === 'user' && <Button variant="secondary" onClick={() => { void send(true); }}>Renvoyer ce message</Button>}
-          </div>
+        <aside className="agent-history"><div className="agent-history-head"><span>Conversations</span></div><button className={`agent-new-chat ${!conversation ? 'active' : ''}`} onClick={newConversation}><Plus size={16}/> Nouvelle discussion</button><div className="agent-history-list">{conversations.map(value => <div className={`agent-history-item ${conversation?.id === value.id ? 'selected' : ''}`} key={value.id}><button onClick={() => { setConversationId(value.id); setText(''); }}><MessageSquare size={14}/><span>{value.title || 'Nouvelle discussion'}</span></button><IconButton label={`Supprimer ${value.title || 'la conversation'}`} onClick={() => setRemove({ type: 'conversation', id: value.id })} disabled={running.get(value.agentId)?.conversationId === value.id}><Trash2 size={13}/></IconButton></div>)}</div></aside>
+        <div className="agent-chat"><header className="agent-chat-head"><div className="agent-chat-avatar" style={{ '--agent-accent': agent.color } as CSSProperties}><ProviderMark provider={agent.provider} size={23} /></div><div><strong>{agent.name}</strong><span>{agent.provider === 'local' ? agent.model.replace(/\.gguf$/, '') || 'Modèle à choisir' : agent.model || 'Modèle à choisir'}</span></div><div className="spacer"/><button className={`agent-status-test ${testState[agent.id] ?? ''}`} onClick={() => { void testConnection(agent); }} disabled={testState[agent.id] === 'testing' || isPending} title="Vérifier l’accès sans générer de message">{testState[agent.id] === 'testing' ? <LoaderCircle className="agent-spin" size={13}/> : testState[agent.id] === 'success' ? <Check size={13}/> : <Unplug size={13}/>} {testState[agent.id] === 'success' ? (agent.provider === 'local' ? 'Modèle vérifié' : 'API vérifiée') : 'Vérifier'}</button><IconButton label="Configurer cet agent" onClick={() => setEditor(agent)} disabled={isPending}><Settings2 size={18}/></IconButton><IconButton label="Supprimer cet agent" onClick={() => setRemove({ type: 'agent', id: agent.id })} disabled={isPending}><Trash2 size={17}/></IconButton></header>
+          <Transcript agent={agent} conversation={conversation} pending={writing} busy={isPending} failure={conversation ? failures.get(conversation.id) : undefined} onRetry={() => send(true)} reduceMotion={data.settings.reduceMotion}
+            empty={<div className="agent-chat-empty"><h2>Nouvelle discussion</h2>{!agent.model && <p>Choisis un modèle pour commencer.</p>}<div className="agent-prompt-grid">{['Explique-moi un concept','Aide-moi à déboguer','Découpe mon projet','Relis mon code'].map((prompt, i) => <button onClick={() => { setText(['Explique-moi simplement le concept suivant : ', 'Aide-moi à comprendre et corriger cette erreur : ', 'Aide-moi à découper mon projet en étapes concrètes.', 'Relis mon code et explique les améliorations possibles : '][i]); composer.current?.focus(); }} key={prompt}>{prompt}</button>)}</div></div>} />
           <div className="agent-compose-area"><div className="agent-context"><FolderGit2 size={14}/><Select label="Contexte du projet" value={projectId} onChange={setProjectId} disabled={isPending} options={[{ value: '', label: 'Joindre un projet' }, ...data.projects.map(p => ({ value: p.id, label: p.name }))]}/>{project && <span>{Math.min(contextTickets.length, 20)} ticket{contextTickets.length !== 1 ? 's' : ''}</span>}{project && <IconButton label="Retirer le contexte projet" onClick={() => setProjectId('')} disabled={isPending}><X size={13}/></IconButton>}</div>
-            <form className="agent-composer" onSubmit={e => { e.preventDefault(); void send(); }}><textarea ref={composer} aria-label="Message à l’agent" placeholder={`Écris à ${agent.name}…`} rows={2} value={text} onChange={e => setText(e.target.value)} maxLength={20000} disabled={isPending} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/><button type="submit" className="agent-send" aria-label="Envoyer le message" title={`Envoyer à ${providerInfo[agent.provider].name} · Entrée pour envoyer, Maj + Entrée pour une nouvelle ligne`} disabled={!text.trim() || isPending}>{isPending ? <LoaderCircle size={18} className="agent-spin"/> : <Send size={18}/>}</button></form>
-            {project && <div className="agent-compose-caption">Le projet et ses tickets seront partagés avec {providerInfo[agent.provider].name}.</div>}
+            <Composer agent={agent} text={text} onText={setText} pending={isPending} onSend={() => send()} onStop={() => stopChat(agent.id)} input={composer} title={`Envoyer à ${providerInfo[agent.provider].name} · Entrée pour envoyer, Maj + Entrée pour une nouvelle ligne`} />
+            {project && <div className="agent-compose-caption">{agent.provider === 'local' ? 'Le projet et ses tickets seront lus par le modèle local, sans quitter cet ordinateur.' : `Le projet et ses tickets seront partagés avec ${providerInfo[agent.provider].name}.`}</div>}
           </div>
         </div>
       </section>
     </>}
     {editor && <AgentEditor key={editor.id} initial={editor} onClose={() => setEditor(null)} onSaved={value => { setSelectedAgentId(value.id); setTestState(s => { const next = { ...s }; delete next[value.id]; return next; }); }}/>}
-    {remove && <Modal title={remove.type === 'agent' ? 'Supprimer cet agent ?' : 'Supprimer cette conversation ?'} onClose={() => setRemove(null)}><p className="agent-confirm-text">{remove.type === 'agent' ? 'Sa clé et ses conversations seront aussi supprimées.' : 'Cette action est définitive.'}</p><div className="form-actions"><Button variant="ghost" onClick={() => setRemove(null)}>Garder</Button><Button variant="danger" onClick={() => { void confirmRemove(); }}>Supprimer</Button></div></Modal>}
+    {remove && <Modal title={remove.type === 'agent' ? 'Supprimer cet agent ?' : 'Supprimer cette conversation ?'} onClose={() => setRemove(null)}><p className="agent-confirm-text">{remove.type === 'agent' ? 'Sa clé et ses conversations seront aussi supprimées.' : 'Tu pourras annuler juste après.'}</p><div className="form-actions"><Button variant="ghost" onClick={() => setRemove(null)}>Garder</Button><Button variant="danger" onClick={() => { void confirmRemove(); }}>Supprimer</Button></div></Modal>}
   </div>;
 }

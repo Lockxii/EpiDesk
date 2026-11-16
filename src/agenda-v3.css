@@ -18,3 +18,6 @@
 .agenda-period-quick>button:hover{color:var(--text);border-color:color-mix(in srgb,var(--accent,#6283ff) 45%,var(--line));background:color-mix(in srgb,var(--accent,#6283ff) 8%,transparent)}
 .agenda-period-popover>small{display:block;margin-top:10px;font-size:10px;color:var(--muted)}
 @media(max-width:1200px){.agenda-period-title{font-size:13px}}
+/* Repeat frequency (1.3) */
+.agenda-recurrence>div{flex-wrap:wrap}
+.agenda-frequency{min-width:190px}

@@ -128,16 +128,16 @@ export function Progression({ openFocus }: { openFocus?: () => void }) {
   const { data, update, toast } = useStore();
   const [moduleEditor, setModuleEditor] = useState<Module | 'new' | null>(null), [academicEditor, setAcademicEditor] = useState(false), [removeModule, setRemoveModule] = useState<Module | null>(null);
   const [tab,setTab]=useState<'activity'|'academics'|'badges'>('activity'),[period,setPeriod]=useState<'week'|'month'|'all'>('week');
-  const completedTickets = data.tickets.filter(ticket => ticketDone(ticket,data)).length;
-  const periodStart=new Date();periodStart.setHours(0,0,0,0);if(period==='week')periodStart.setDate(periodStart.getDate()-((periodStart.getDay()+6)%7));if(period==='month')periodStart.setDate(1);
-  const minutesByProject=new Map<string,number>();let periodMinutes=0;for(const session of data.sessions){if(period!=='all'&&new Date(session.at)<periodStart)continue;minutesByProject.set(session.projectId,(minutesByProject.get(session.projectId)||0)+session.minutes);periodMinutes+=session.minutes;}
-  const completedByProject=new Map<string,number>();for(const ticket of data.tickets){if(ticketDone(ticket,data))completedByProject.set(ticket.projectId,(completedByProject.get(ticket.projectId)||0)+1);}
-  const ranked=data.projects.map(project=>({project,minutes:minutesByProject.get(project.id)||0,done:completedByProject.get(project.id)||0})).sort((a,b)=>b.minutes-a.minutes||b.done-a.done||a.project.name.localeCompare(b.project.name,'fr')).slice(0,10);
-  const focusDays=new Set(data.sessions.map(session=>localDate(new Date(session.at))));let bestStreak=0;{let run=0,previous='';for(const day of [...focusDays].sort()){run=previous&&nextDay(previous)===day?run+1:1;bestStreak=Math.max(bestStreak,run);previous=day;}}let streak=0;const cursor=new Date();if(!focusDays.has(localDate(cursor)))cursor.setDate(cursor.getDate()-1);while(focusDays.has(localDate(cursor))){streak++;cursor.setDate(cursor.getDate()-1);}
+  const today=localDate();
+  const {completedTickets,completedByProject}=useMemo(()=>{const completedByProject=new Map<string,number>();let completedTickets=0;for(const ticket of data.tickets){if(ticketDone(ticket,data)){completedTickets++;completedByProject.set(ticket.projectId,(completedByProject.get(ticket.projectId)||0)+1);}}return {completedTickets,completedByProject};},[data.tickets,data.board]);
+  const {minutesByProject,periodMinutes}=useMemo(()=>{const periodStart=new Date();periodStart.setHours(0,0,0,0);if(period==='week')periodStart.setDate(periodStart.getDate()-((periodStart.getDay()+6)%7));if(period==='month')periodStart.setDate(1);const from=periodStart.toISOString();
+    const minutesByProject=new Map<string,number>();let periodMinutes=0;for(const session of data.sessions){if(period!=='all'&&session.at<from)continue;minutesByProject.set(session.projectId,(minutesByProject.get(session.projectId)||0)+session.minutes);periodMinutes+=session.minutes;}return {minutesByProject,periodMinutes};},[data.sessions,period,today]);
+  const ranked=useMemo(()=>data.projects.map(project=>({project,minutes:minutesByProject.get(project.id)||0,done:completedByProject.get(project.id)||0})).sort((a,b)=>b.minutes-a.minutes||b.done-a.done||a.project.name.localeCompare(b.project.name,'fr')).slice(0,10),[data.projects,minutesByProject,completedByProject]);
+  const {bestStreak,streak,focusMinutes,longestSession}=useMemo(()=>{const focusDays=new Set<string>();let focusMinutes=0,longestSession=0;for(const session of data.sessions){focusDays.add(localDate(new Date(session.at)));focusMinutes+=session.minutes;if(session.minutes>longestSession)longestSession=session.minutes;}
+    let bestStreak=0;{let run=0,previous='';for(const day of [...focusDays].sort()){run=previous&&nextDay(previous)===day?run+1:1;bestStreak=Math.max(bestStreak,run);previous=day;}}let streak=0;const cursor=new Date();if(!focusDays.has(localDate(cursor)))cursor.setDate(cursor.getDate()-1);while(focusDays.has(localDate(cursor))){streak++;cursor.setDate(cursor.getDate()-1);}return {bestStreak,streak,focusMinutes,longestSession};},[data.sessions,today]);
   const duration=(minutes:number)=>minutes>=60?`${Math.floor(minutes/60)} h ${Math.round(minutes%60)?String(Math.round(minutes%60)).padStart(2,'0'):''}`.trim():`${Math.round(minutes)} min`;
 
   const completedProjects = data.projects.filter(project => project.status === 'done').length;
-  const focusMinutes = data.sessions.reduce((sum, session) => sum + session.minutes, 0);
   const origins = [{ name: 'Tickets', icon: CheckCircle2, value: completedTickets * 20, rule: '20 XP par ticket terminé' }, { name: 'Projets', icon: FolderGit2, value: completedProjects * 100, rule: '100 XP par projet terminé' }, { name: 'Focus', icon: Clock3, value: Math.floor(focusMinutes * 2), rule: '2 XP par minute de focus terminée' }, { name: 'Profil', icon: UserRound, value: data.profile.name.trim() ? 25 : 0, rule: '25 XP pour ton nom renseigné' }];
   const xp = origins.reduce((sum, item) => sum + item.value, 0), level = 1 + Math.floor(xp / 250), inLevel = xp % 250, levelPercent = inLevel / 250 * 100;
   const achievements: Achievement[] = [
@@ -145,7 +145,7 @@ export function Progression({ openFocus }: { openFocus?: () => void }) {
     { name: 'Ça, c’est fait.', description: 'Terminer 10 tickets', icon: CheckCircle2, current: Math.min(completedTickets, 10), goal: 10, color: '#00ff97' },
     { name: 'Dans le flow', description: 'Cumuler 60 min de focus', icon: Flame, current: Math.min(Math.floor(focusMinutes), 60), goal: 60, color: '#ff9a75' },
     { name: 'Livré.', description: 'Terminer un projet', icon: Trophy, current: Math.min(completedProjects, 1), goal: 1, color: '#ffcc66' },
-    { name: 'Deep work', description: 'Finir une session de 45 min', icon: Target, current: Math.min(Math.max(0, ...data.sessions.map(s => s.minutes)), 45), goal: 45, color: '#bfa4ff' },
+    { name: 'Deep work', description: 'Finir une session de 45 min', icon: Target, current: Math.min(longestSession, 45), goal: 45, color: '#bfa4ff' },
     { name: 'À ton image', description: 'Ajouter ton nom et une photo', icon: UserRound, current: Number(Boolean(data.profile.name.trim())) + Number(Boolean(data.profile.avatar)), goal: 2, color: '#ff80e8' },
   ];
   achievements.push(

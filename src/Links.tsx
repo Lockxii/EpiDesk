@@ -39,7 +39,7 @@ function LinkEditor({ value, collections, onClose }: { value: Resource; collecti
     if (!existing && data.resources.length >= 500) { toast('Limite de 500 liens atteinte', true); return; }
     update(prev => ({ ...prev, resources: existing ? prev.resources.map(r => r.id === draft.id ? result.data : r) : [...prev.resources, result.data] })); onClose(); toast(existing ? 'Lien modifié' : 'Lien ajouté');
   };
-  if (deleting) return <Modal title="Supprimer ce lien ?" onClose={onClose}><p className="muted">{draft.name}</p><div className="form-actions"><Button onClick={() => setDeleting(false)}>Garder</Button><Button variant="danger" onClick={() => { update(prev => ({ ...prev, resources: prev.resources.filter(r => r.id !== draft.id) })); onClose(); toast('Lien supprimé'); }}>Supprimer</Button></div></Modal>;
+  if (deleting) return <Modal title="Supprimer ce lien ?" onClose={onClose}><p className="muted">{draft.name}</p><div className="form-actions"><Button onClick={() => setDeleting(false)}>Garder</Button><Button variant="danger" onClick={() => { const gone = data.resources.find(r => r.id === draft.id); update(prev => ({ ...prev, resources: prev.resources.filter(r => r.id !== draft.id) })); onClose(); if (gone) toast('Lien supprimé', false, { label: 'Annuler', run: () => update(prev => prev.resources.some(r => r.id === gone.id) || prev.resources.length >= 500 ? prev : { ...prev, resources: [...prev.resources, gone] }) }); }}>Supprimer</Button></div></Modal>;
   return <Modal title={existing ? 'Modifier le lien' : 'Nouveau lien'} icon={<Link2 size={16} />} onClose={onClose} wide>
     <form onSubmit={save} className="link-editor">
       <div className="link-editor-main">
@@ -104,6 +104,6 @@ export function Resources() {
     </div>
     {editing && <LinkEditor value={editing} collections={collections} onClose={() => setEditing(null)} />}
     {menu}
-    {deleting && <Confirm title="Supprimer ce lien ?" onClose={() => setDeleting(null)} onConfirm={() => { update(prev => ({ ...prev, resources: prev.resources.filter(r => r.id !== deleting.id) })); toast('Lien supprimé'); setDeleting(null); }}>« {deleting.name} » sera retiré de tes ressources.</Confirm>}
+    {deleting && <Confirm title="Supprimer ce lien ?" onClose={() => setDeleting(null)} onConfirm={() => { const gone = deleting; update(prev => ({ ...prev, resources: prev.resources.filter(r => r.id !== gone.id) })); toast('Lien supprimé', false, { label: 'Annuler', run: () => update(prev => prev.resources.some(r => r.id === gone.id) || prev.resources.length >= 500 ? prev : { ...prev, resources: [...prev.resources, gone] }) }); setDeleting(null); }}>« {deleting.name} » sera retiré de tes ressources.</Confirm>}
   </section>;
 }

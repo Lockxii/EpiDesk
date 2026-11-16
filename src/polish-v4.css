@@ -593,3 +593,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .settings-panel-body .accent-grid{grid-template-columns:repeat(auto-fill,44px);gap:10px}
 .settings-panel-body .accent-swatch{width:44px;height:44px;aspect-ratio:auto;border-radius:11px}
 .settings-panel-body .accent-custom{max-width:420px}
+/* Toast with an action (undo) */
+.toast-action{pointer-events:auto;margin-left:6px;padding:4px 10px;border-radius:7px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:600 11px Poppins,sans-serif;cursor:pointer;white-space:nowrap}
+.toast-action:hover{border-color:var(--brand);color:var(--brand)}
+.toast.has-action{animation:toast-in .25s var(--ease-out) backwards,toast-out .25s var(--ease-out) 6.7s forwards}

@@ -10,6 +10,19 @@ import '@fontsource/ibm-plex-sans/latin-400-italic.css';
 import '@fontsource/anton/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
+// Pages are loaded on demand but their styles are not: the cascade relies on this exact order
+// (page styles first, then the base and the polish layers), so every stylesheet stays in the main bundle.
+import './color-picker.css';
+import './board-settings.css';
+import './date-picker.css';
+import './tickets-v2.css';
+import './personalization.css';
+import './focus-v2.css';
+import './workspace.css';
+import './agents.css';
+import './progression.css';
+import './agenda-v3.css';
+import './notes-v3.css';
 import { Store } from './store';
 import { App } from './App';
 import './style.css';

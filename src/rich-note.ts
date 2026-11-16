@@ -1,4 +1,5 @@
 import { fontChoices } from './fonts';
+import { isMediaName, mediaUrl } from './media';
 const fontByFace=(face:string)=>{const clean=face.replace(/["']/g,'').trim().toLowerCase();return fontChoices.find(font=>font.family.replace(/["']/g,'').toLowerCase()===clean||font.family.replace(/["']/g,'').split(',')[0].trim().toLowerCase()===clean);};
 export const usedFonts=(html:string)=>[...new Set([...html.matchAll(/data-font="([a-z0-9-]+)"/g)].map(match=>match[1]))];
 const tags=new Set(['P','DIV','BR','STRONG','B','EM','I','U','S','H1','H2','H3','UL','OL','LI','BLOCKQUOTE','PRE','CODE','MARK','HR','IMG','A']);
@@ -14,6 +15,9 @@ export function cleanNoteHtml(value:string):string{
     if(node.nodeType===Node.TEXT_NODE)return document.createTextNode(node.textContent||'');
     if(!(node instanceof Element)||blocked.has(node.tagName))return null;
     if(node.tagName==='IMG'){
+      // Stored image (desktop): only the file name is kept, the address is added when the note is displayed.
+      const media=node.getAttribute('data-media')||'';
+      if(isMediaName(media)){const img=document.createElement('img');img.setAttribute('data-media',media);img.alt=(node.getAttribute('alt')||'Image').slice(0,160);img.loading='lazy';img.decoding='async';return img;}
       const src=node.getAttribute('src')||'';
       if(src.length>750_000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(src))return null;
       const img=document.createElement('img');img.src=src;img.alt=(node.getAttribute('alt')||'Image').slice(0,160);img.loading='lazy';img.decoding='async';return img;
@@ -46,6 +50,68 @@ export function noteText(body:string,format='plain'){
   if(format!=='html')return body;
   const reduced=body.replace(/<img\b[^>]*>/gi,' ').replace(/<\/(p|div|li|h1|h2|h3|blockquote|pre)>|<br\s*\/?>/gi,' ');
   const element=document.createElement('template');element.innerHTML=reduced;return element.content.textContent||'';
+}
+const MEDIA_TAG=/<img data-media="([a-f0-9]{32}\.(?:png|jpg|webp))"/g;
+/** File names of the stored images a note references. */
+export const noteMediaNames=(html:string)=>[...html.matchAll(MEDIA_TAG)].map(match=>match[1]);
+/** Stored form -> displayable form: gives every stored image its address. */
+export const hydrateNoteHtml=(html:string)=>html.includes('data-media=')?html.replace(MEDIA_TAG,(tag,name:string)=>{const url=mediaUrl(name);return url?`${tag} src="${url}"`:tag;}):html;
+/** Moves inline images to files through `store`; an image that cannot be stored stays inline. */
+export async function externalizeNoteImages(html:string,store:(dataUrl:string)=>Promise<string>):Promise<string>{
+  if(!html.includes('data:image/'))return html;
+  const holder=document.createElement('template');holder.innerHTML=html;let changed=false;
+  for(const img of Array.from(holder.content.querySelectorAll('img'))){const src=img.getAttribute('src')||'';if(!src.startsWith('data:image/'))continue;try{const name=await store(src);if(!isMediaName(name))continue;img.removeAttribute('src');img.setAttribute('data-media',name);changed=true;}catch{/* this image stays inline */}}
+  return changed?cleanNoteHtml(holder.innerHTML):html;
+}
+/** The reverse, for a self-contained export: stored images come back inline. */
+export async function inlineNoteImages(html:string,read:(name:string)=>Promise<string>):Promise<string>{
+  if(!html.includes('data-media='))return html;
+  const holder=document.createElement('template');holder.innerHTML=html;
+  for(const img of Array.from(holder.content.querySelectorAll('img[data-media]'))){const name=img.getAttribute('data-media')||'';if(!isMediaName(name))continue;try{const data=await read(name);if(/^data:image\/(png|jpeg|webp);base64,/.test(data)){img.setAttribute('src',data);img.removeAttribute('data-media');}}catch{/* missing file: the reference is kept */}}
+  return holder.innerHTML;
+}
+/** Markdown rendering of a note, for export. */
+export function noteMarkdown(html:string):string{
+  const holder=document.createElement('template');holder.innerHTML=html;
+  const escape=(text:string)=>text.replace(/([\\`*_\[\]<>])/g,'\\$1');
+  const inline=(node:Node):string=>{
+    if(node.nodeType===Node.TEXT_NODE)return escape((node.textContent||'').replace(/\s+/g,' '));
+    if(!(node instanceof Element))return '';
+    const inner=()=>Array.from(node.childNodes).map(inline).join(''),wrap=(mark:string)=>{const text=inner();return text.trim()?`${mark}${text.trim()}${mark}`:text;};
+    switch(node.tagName){
+      case 'BR':return '  \n';
+      case 'B':case 'STRONG':return wrap('**');
+      case 'I':case 'EM':return wrap('*');
+      case 'S':return wrap('~~');
+      case 'MARK':return wrap('==');
+      case 'CODE':return `\`${node.textContent||''}\``;
+      case 'A':return `[${inner()}](${node.getAttribute('href')||''})`;
+      case 'IMG':return `![${escape(node.getAttribute('alt')||'Image')}](${node.getAttribute('src')||''})`;
+      default:return inner();
+    }
+  };
+  const list=(el:Element,depth:number):string=>Array.from(el.children).filter(child=>child.tagName==='LI').map((item,index)=>{
+    const marker=el.tagName==='OL'?`${index+1}. `:el.hasAttribute('data-checklist')?`- [${item.getAttribute('data-checked')==='true'?'x':' '}] `:'- ';
+    const text=Array.from(item.childNodes).filter(child=>!(child instanceof Element&&['UL','OL'].includes(child.tagName))).map(inline).join('').trim();
+    const nested=Array.from(item.children).filter(child=>['UL','OL'].includes(child.tagName)).map(child=>list(child,depth+1)).join('');
+    return `${'  '.repeat(depth)}${marker}${text}\n${nested}`;
+  }).join('');
+  const block=(node:Node):string=>{
+    if(node.nodeType===Node.TEXT_NODE)return (node.textContent||'').trim()?`${inline(node).trim()}\n\n`:'';
+    if(!(node instanceof Element))return '';
+    switch(node.tagName){
+      case 'H1':return `# ${inline(node).trim()}\n\n`;
+      case 'H2':return `## ${inline(node).trim()}\n\n`;
+      case 'H3':return `### ${inline(node).trim()}\n\n`;
+      case 'UL':case 'OL':return `${list(node,0)}\n`;
+      case 'BLOCKQUOTE':return `${Array.from(node.childNodes).map(block).join('').trim().split('\n').map(line=>`> ${line}`.trimEnd()).join('\n')}\n\n`;
+      case 'PRE':return `\`\`\`\n${(node.textContent||'').replace(/\n$/,'')}\n\`\`\`\n\n`;
+      case 'HR':return '---\n\n';
+      case 'P':case 'DIV':{if(Array.from(node.children).some(child=>['P','DIV','UL','OL','H1','H2','H3','PRE','BLOCKQUOTE'].includes(child.tagName)))return Array.from(node.childNodes).map(block).join('');const text=inline(node).trim();return text?`${text}\n\n`:'';}
+      default:{const text=inline(node).trim();return text?`${text}\n\n`:'';}
+    }
+  };
+  return Array.from(holder.content.childNodes).map(block).join('').replace(/\n{3,}/g,'\n\n').trim()+'\n';
 }
 export async function compressImage(file:File,maxSide=1400,maxLength=680_000):Promise<string>{
   if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>12*1024*1024)throw new Error('Choisis une image PNG, JPG ou WebP de moins de 12 Mo.');

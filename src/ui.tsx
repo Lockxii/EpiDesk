@@ -1,4 +1,4 @@
-import { Children,cloneElement,isValidElement,useEffect,useLayoutEffect,useId,useRef,useState } from 'react';
+import { Children,cloneElement,isValidElement,useCallback,useEffect,useLayoutEffect,useId,useRef,useState } from 'react';
 import type { ButtonHTMLAttributes,ReactNode } from 'react';
 import { X, Code2, Terminal, Globe, Layers, Shield, Cpu, Sparkles,Check,ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -6,6 +6,8 @@ import { useStore } from './store';
 import type { Project } from './model';
 import { detectProjectTech } from './project-tech';
 
+/** A callback whose identity never changes but which always runs the latest version: lets memoized children skip re-renders. */
+export function useStable<A extends unknown[],R>(fn:(...args:A)=>R):(...args:A)=>R{const ref=useRef(fn);ref.current=fn;return useCallback((...args:A)=>ref.current(...args),[]);}
 export function Button({variant='secondary',className='',children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{variant?:'primary'|'secondary'|'ghost'|'danger'}){return <button type="button" className={`button ${variant} ${className}`} {...props}>{children}</button>;}
 export function IconButton({label,className='',children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{label:string}){return <button type="button" className={`icon-button ${className}`} aria-label={label} title={label} {...props}>{children}</button>;}
 export function Modal({title,onClose,children,wide=false,icon}:{title:string;onClose:()=>void;children:ReactNode;wide?:boolean;icon?:ReactNode}){

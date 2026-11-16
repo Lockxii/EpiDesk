@@ -24,7 +24,7 @@ pub fn valid_model(model: &str) -> bool {
     model.len() <= 100 && !model.starts_with('-') && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'))
 }
 
-fn locate(name: &str) -> Option<PathBuf> {
+pub(crate) fn locate(name: &str) -> Option<PathBuf> {
     #[cfg(windows)] let finder = "where.exe";
     #[cfg(not(windows))] let finder = "which";
     let mut command = Command::new(finder);
@@ -38,7 +38,7 @@ fn locate(name: &str) -> Option<PathBuf> {
     found.into_iter().next()
 }
 
-fn hide_window(_command: &mut Command) {
+pub(crate) fn hide_window(_command: &mut Command) {
     #[cfg(windows)] { use std::os::windows::process::CommandExt; _command.creation_flags(0x0800_0000); }
 }
 

@@ -1,7 +1,7 @@
-import { useEffect,useRef,useState } from 'react';
+import { useEffect,useMemo,useRef,useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Play,Pause,RotateCcw,Square,Timer,Clock3,Coffee,Plus,Folder,Link2,Check,Trash2,SlidersHorizontal,Flame,Target } from 'lucide-react';
-import { useStore } from './store';
+import { useStore,useSeconds } from './store';
 import { Button,IconButton,Select,Modal,Field } from './ui';
 import { native,openLink,openFolder,errorText } from './bridge';
 import { weekFocus,localDate,uid,resourceSchema } from './model';
@@ -12,15 +12,16 @@ function duration(minutes:number){return minutes>=60?`${Math.floor(minutes/60)} 
 function applicationMark(name:string){return name.split(/\s+/).map(p=>p[0]).slice(0,2).join('').toUpperCase();}
 
 export function FocusV2(){
-  const {data,update,timer,setTimer,seconds,finishTimer,toast,activityError}=useStore();
+  const {data,update,timer,setTimer,finishTimer,toast,activityError}=useStore(),seconds=useSeconds();
   const [custom,setCustom]=useState(false),[customMinutes,setCustomMinutes]=useState(String(data.settings.focusMinutes));
   const [consent,setConsent]=useState(false),[addLink,setAddLink]=useState(false),[linkName,setLinkName]=useState(''),[linkUrl,setLinkUrl]=useState('');
   const [capability,setCapability]=useState({available:false,reason:native?'Vérification du système…':'Disponible dans l’application de bureau.'});
   useEffect(()=>{let alive=true;if(native)invoke<{available:boolean;reason:string}>('activity_capability').then(value=>{if(alive)setCapability(value);}).catch(e=>{if(alive)setCapability({available:false,reason:errorText(e)});});return()=>{alive=false;};},[]);
-  const today=localDate(),week=weekFocus(data.sessions),weekly=week.reduce((sum,d)=>sum+d.minutes,0),daily=data.sessions.filter(s=>localDate(new Date(s.at))===today);
+  const today=localDate(),week=useMemo(()=>weekFocus(data.sessions),[data.sessions,today]),weekly=week.reduce((sum,d)=>sum+d.minutes,0);
+  const focusDays=useMemo(()=>new Set(data.sessions.map(s=>localDate(new Date(s.at)))),[data.sessions]),daily=useMemo(()=>data.sessions.filter(s=>localDate(new Date(s.at))===today),[data.sessions,today]);
   const project=data.projects.find(p=>p.id===timer.projectId),elapsed=timer.mode==='stopwatch'?seconds:Math.max(0,timer.total-seconds),hasProgress=elapsed>0;
   const every=data.settings.longBreakEvery,cycle=daily.length%every,longDue=daily.length>0&&cycle===0;
-  const streak=(()=>{const days=new Set(data.sessions.map(s=>localDate(new Date(s.at))));let count=0;const cursor=new Date();if(!days.has(localDate(cursor)))cursor.setDate(cursor.getDate()-1);while(days.has(localDate(cursor))){count++;cursor.setDate(cursor.getDate()-1);}return count;})();
+  const streak=(()=>{const days=focusDays;let count=0;const cursor=new Date();if(!days.has(localDate(cursor)))cursor.setDate(cursor.getDate()-1);while(days.has(localDate(cursor))){count++;cursor.setDate(cursor.getDate()-1);}return count;})();
   const progress=timer.mode==='stopwatch'?(seconds%3600)/3600*100:Math.min(100,elapsed/Math.max(1,timer.total)*100);
   const focusChips=[...new Set([25,50,90,data.settings.focusMinutes])].sort((a,b)=>a-b),breakChips=[...new Set([data.settings.breakMinutes,10,data.settings.longBreakMinutes])].sort((a,b)=>a-b),chips=timer.mode==='break'?breakChips:focusChips;
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.code!=='Space'||e.ctrlKey||e.metaKey||e.altKey)return;const target=e.target as HTMLElement|null;if(target&&(target.closest('input,textarea,select,button,[contenteditable=true],[role=combobox],dialog')))return;e.preventDefault();toggleRef.current();};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[]);

@@ -10,7 +10,8 @@ async function seed(page:Page,legacy=false){
     workspace.tickets=[{id:'legacy-ticket',title:'Mon ancien ticket',description:'À conserver',projectId:'',status:'doing',priority:'high',due:'',createdAt:'2026-10-01T10:00:00Z'}];
   }
   await page.addInitScript(data=>{if(!localStorage.getItem('epidesk-workspace'))localStorage.setItem('epidesk-workspace',JSON.stringify(data));},workspace);
-  await page.clock.install({time:fixedDate});
+  // Start one second early: pauseAt refuses a time the page clock has already passed, even by a millisecond.
+  await page.clock.install({time:new Date(fixedDate.getTime()-1000)});
   await page.clock.pauseAt(fixedDate);
   await page.goto('/');
   await expect(page.getByRole('navigation',{name:'Outils'})).toBeVisible();
