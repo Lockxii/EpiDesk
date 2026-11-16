@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Maximize2, MessagesSquare, Plus, X } from 'lucide-react';
 import { usesAccount } from './bridge';
 import { sendChatMessage, stopChat, useChats } from './chat';
+import { knowsWorkspace } from './chat-context';
 import { Composer, Transcript } from './ChatParts';
 import { providerInfo } from './model';
 import { useStore } from './store';
@@ -38,7 +39,7 @@ export function QuickChat({ onClose, onExpand }: { onClose: () => void; onExpand
     </header>
     {agent ? <>
       <Transcript agent={agent} conversation={conversation} pending={writing} busy={!!request} failure={conversation ? failures.get(conversation.id) : undefined} onRetry={() => send(true)} reduceMotion={data.settings.reduceMotion}
-        empty={<div className="quick-chat-empty"><strong>{agent.name}</strong><span>{agent.provider === 'local' ? 'Modèle local : rien ne quitte ton ordinateur.' : providerInfo[agent.provider].name}</span></div>} />
+        empty={<div className="quick-chat-empty"><strong>{agent.name}</strong><span>{agent.provider === 'local' ? 'Modèle local : rien ne quitte ton ordinateur.' : providerInfo[agent.provider].name}{knowsWorkspace(agent) ? ' Il voit tes projets, tickets, agenda et notes.' : ''}</span></div>} />
       <Composer agent={agent} text={text} onText={setText} pending={!!request} onSend={() => send()} onStop={() => stopChat(agent.id)} input={input} title="Entrée pour envoyer, Maj + Entrée pour une nouvelle ligne" />
     </> : <div className="quick-chat-empty"><strong>Aucun agent</strong><span>Ajoute Bonsai en local ou un autre agent pour discuter ici.</span><Button variant="primary" onClick={() => onExpand('', null)}><Plus size={15} />Ajouter un agent</Button></div>}
   </aside>;

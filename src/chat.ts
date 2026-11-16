@@ -2,6 +2,7 @@
 // open conversation once per frame, and the workspace (and the disk) only changes when the answer is complete.
 import { useSyncExternalStore } from 'react';
 import { cancelChat, errorText, streamChat } from './bridge';
+import { knowsWorkspace, systemWithContext } from './chat-context';
 import { now, ticketStatusLabel, uid } from './model';
 import type { Agent, Conversation, Workspace } from './model';
 
@@ -40,9 +41,11 @@ export function sendChatMessage({ agent, conversation, text, context = '', retry
   running.set(agent.id, { conversationId: current.id, request, text: '', status: '' });
   failures.delete(current.id); emit();
   if (!retry) update(prev => ({ ...prev, conversations: conversation ? prev.conversations.map(item => item.id === current.id ? { ...item, messages, updatedAt: now() } : item) : [{ ...current, messages }, ...prev.conversations] }));
+  // The workspace summary travels with the instructions of each request; it is never stored in the conversation.
+  const informed = knowsWorkspace(agent) ? { ...agent, system: systemWithContext(agent, data) } : agent;
   void (async () => {
     try {
-      const outcome = await streamChat(agent, messages, request, event => {
+      const outcome = await streamChat(informed, messages, request, event => {
         const state = running.get(agent.id);
         if (!state || state.request !== request) return;
         if (event.type === 'delta') { state.text += event.text; state.status = ''; } else state.status = event.text;

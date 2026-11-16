@@ -197,3 +197,32 @@ test('the board does not redraw while the focus timer ticks', async ({ page }) =
   await page.waitForTimeout(2200);
   expect(await identical()).toBe(true);
 });
+
+test('the local agent knows the workspace by default, online agents only when switched on', async ({ page }) => {
+  await open(page);
+  await page.getByRole('navigation', { name: 'Outils' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.locator('.agent-provider-card').filter({ hasText: 'Local' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Nouvel agent' });
+  await expect(dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' })).toBeChecked();
+  await expect(dialog).toContainText('Rien ne quitte l’ordinateur.');
+  // Switching to an online provider goes back to that provider's default: nothing is shared unless asked.
+  await dialog.getByRole('button', { name: 'Ollama', exact: true }).click();
+  await expect(dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' })).not.toBeChecked();
+  await dialog.getByRole('button', { name: 'Local', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(page.locator('.agent-compose-caption')).toHaveText('Bonsai voit tes projets, tickets, agenda et notes, en lecture seule.');
+  await page.getByRole('button', { name: 'Ajouter un agent', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: 'Nouvel agent' });
+  await dialog.getByRole('button', { name: 'Ollama', exact: true }).click();
+  await dialog.getByLabel('Modèle', { exact: true }).fill('m');
+  await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(page.locator('.agent-chat-head')).toContainText('Ollama');
+  await expect(page.locator('.agent-compose-caption')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Configurer cet agent', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: 'Configurer l’agent' });
+  await dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' }).check();
+  await expect(dialog).toContainText('sont envoyés à Ollama à chaque message.');
+  await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(page.locator('.agent-compose-caption')).toHaveText('Tes projets, tickets, agenda et notes sont envoyés à Ollama à chaque message.');
+  await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.provider}:${agent.workspace}`)).toEqual(['local:undefined', 'ollama:true']);
+});

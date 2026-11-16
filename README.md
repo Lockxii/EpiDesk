@@ -43,6 +43,8 @@ Les abonnements web ChatGPT/Claude/Gemini ne fournissent pas automatiquement une
 
 **Chat rapide :** Ctrl+J ou le bouton de la barre latérale ouvre un panneau de discussion par-dessus la page en cours, avec les mêmes agents et conversations.
 
+**Contexte de l’espace :** l’agent Local reçoit avec chaque message un résumé en lecture seule de l’espace (projets, tickets ouverts, événements des 14 prochains jours, titre et début des notes, scolarité, temps de focus), ajouté à ses instructions et jamais enregistré dans la conversation. Il peut donc répondre à « qu’est-ce qui est en retard ? » sans rien recopier. Les dates y sont déjà interprétées (« demain », « en retard de 2 jours ») parce qu’un petit modèle compte mal les jours ; il peut malgré tout se tromper sur un détail. Pour les autres agents, l’interrupteur « Connaît mon espace EpiDesk » de la configuration est désactivé au départ, car ces informations partiraient chez le fournisseur à chaque message.
+
 ### Modèle local (Bonsai)
 
 L’agent **Local** fait tourner [Bonsai 2 · 9B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf) sur l’ordinateur avec `llama-server` (llama.cpp). Rien ne quitte la machine.

@@ -7,6 +7,7 @@
 //   (create %APPDATA%\fr.epidesk.dev\models\Ternary-Bonsai-2-9B-Q2_0.gguf starting with the bytes "GGUF")
 //   set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 && src-tauri\target\debug\epidesk.exe
 //   node scripts/native-check.mjs            (then relaunch the app and run: node scripts/native-check.mjs second)
+//   node scripts/native-check.mjs context    (on a fresh data folder: what the local agent is told about the workspace)
 import { chromium, expect } from '@playwright/test';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -173,6 +174,58 @@ try {
       expect(engines()).toBe('1');
       await page.evaluate(() => { void window.__TAURI_INTERNALS__.invoke('plugin:window|destroy', { label: 'main' }); }).catch(() => {});
       await expect.poll(() => engines(), { timeout: 10000 }).toBe('0');
+    });
+  } else if (phase === 'context') {
+    const requests = () => fs.readFileSync(path.join(dataDir, 'runtime', 'requests.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    await step('the local agent receives a summary of the workspace with each message', async () => {
+      await nav('Navigation principale', 'Tickets');
+      await page.locator('.tb-add-card').first().click();
+      for (const title of ['Écrire le parser du mini shell', 'Corriger la fuite mémoire']) { await page.getByLabel('Titre du ticket').fill(title); await page.getByLabel('Titre du ticket').press('Enter'); }
+      await page.getByLabel('Titre du ticket').press('Escape');
+      await expect.poll(() => { try { return workspace().tickets.length; } catch { return 0; } }).toBe(2);
+      await nav('Outils', 'Agents');
+      await page.locator('.agent-provider-card').filter({ hasText: 'Local' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Nouvel agent' });
+      await expect(dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' })).toBeChecked();
+      // The installed model is selected once the list has loaded: wait for it before saving.
+      await expect(dialog.getByRole('radio', { name: /Bonsai 2 · 9B/ })).toHaveAttribute('aria-checked', 'true');
+      await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+      await expect(page.locator('.agent-compose-caption')).toContainText('voit tes projets, tickets, agenda et notes');
+      await send(page, 'tu peux voir mes projets / tickets ?');
+      await expect(page.locator('.agent-message.assistant:not(.is-writing) .agent-markdown')).toContainText('Fin de la réponse.', { timeout: 30000 });
+      const request = requests().at(-1), system = request.messages[0];
+      expect(system.role).toBe('system');
+      expect(system.content).toContain('Tu es un mentor informatique.');
+      expect(system.content).toContain('--- Espace EpiDesk de l’utilisateur (lecture seule) ---');
+      expect(system.content).toContain('Tickets ouverts (2) :');
+      expect(system.content).toContain('- Écrire le parser du mini shell [À faire] · priorité normale');
+      expect(system.content).toContain('- Corriger la fuite mémoire [À faire]');
+      expect(request.messages.at(-1)).toEqual({ role: 'user', content: 'tu peux voir mes projets / tickets ?' });
+      // The summary travels with the request only: the saved conversation keeps what the user typed.
+      await expect.poll(() => workspace().conversations?.[0]?.messages.length).toBe(2);
+      expect(JSON.stringify(workspace().conversations)).not.toContain('Espace EpiDesk');
+      return `${system.content.length} caractères d’instructions`;
+    });
+    await step('a change in the workspace reaches the next message, and the switch turns the summary off', async () => {
+      await nav('Navigation principale', 'Tickets');
+      await page.locator('.tb-add-card').first().click();
+      await page.getByLabel('Titre du ticket').fill('Rendre le projet'); await page.getByLabel('Titre du ticket').press('Enter'); await page.getByLabel('Titre du ticket').press('Escape');
+      await nav('Outils', 'Agents');
+      // Coming back to the page starts a new discussion: reopen the one in progress.
+      await page.locator('.agent-history-item > button').first().click();
+      await send(page, 'et maintenant ?');
+      await expect.poll(() => workspace().conversations[0].messages.length, { timeout: 30000 }).toBe(4);
+      expect(requests().at(-1).messages[0].content).toContain('Tickets ouverts (3) :');
+      expect(requests().at(-1).messages[0].content).toContain('- Rendre le projet [À faire]');
+      await page.getByRole('button', { name: 'Configurer cet agent', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Configurer l’agent' });
+      await dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' }).uncheck();
+      await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+      await expect(page.locator('.agent-compose-caption')).toHaveCount(0);
+      await send(page, 'sans contexte');
+      await expect.poll(() => workspace().conversations[0].messages.length, { timeout: 30000 }).toBe(6);
+      expect(requests().at(-1).messages[0].content).toBe('Tu es un mentor informatique. Réponds en français, de manière claire et concise. Aide-moi à comprendre, construire et déboguer mes projets.');
+      await invoke('local_stop');
     });
   } else {
     await step('data, image and window state survived the restart', async () => {

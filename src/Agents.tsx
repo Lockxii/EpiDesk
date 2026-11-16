@@ -6,6 +6,7 @@ import type { Agent } from './model';
 import { accountLogin, accountProviders, accountStatus, accountTools, deleteAgentKey, errorText, fetchModels, keyStatus, localStatus, native, openLink, setAgentKey, usesAccount } from './bridge';
 import type { AccountStatus } from './bridge';
 import { clearChatError, projectContext, sendChatMessage, stopChat, useChats } from './chat';
+import { knowsWorkspace } from './chat-context';
 import { Composer, Transcript } from './ChatParts';
 import { LocalModelPanel } from './LocalModel';
 import { useStore } from './store';
@@ -76,7 +77,7 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
   }, [existing, initial, bindingChanged]);
   function changeProvider(provider: Agent['provider']) {
     const info = providerInfo[provider];
-    setDraft(a => ({ ...a, provider, endpoint: info.endpoint, model: '', color: info.color, connection: supportsAccount(provider) ? a.connection : 'api', name: providers.some(p => defaultName(p) === a.name) ? defaultName(provider) : a.name }));
+    setDraft(a => ({ ...a, provider, endpoint: info.endpoint, model: '', color: info.color, workspace: undefined, connection: supportsAccount(provider) ? a.connection : 'api', name: providers.some(p => defaultName(p) === a.name) ? defaultName(provider) : a.name }));
     setModels([]); setError(''); setKey('');
   }
   const account = draft.connection === 'account' && supportsAccount(draft.provider);
@@ -131,6 +132,7 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
       </Field>
       <div className="agent-model-actions"><Button type="button" variant="secondary" disabled={busy || !native} onClick={() => { void loadModels(); }}>{busy ? <LoaderCircle className="agent-spin" size={15}/> : <Unplug size={15}/>} {key.trim() ? 'Sauver la clé & charger les modèles' : 'Charger les modèles'}</Button>{models.length > 0 && <Badge tone="green"><Check size={12}/> API vérifiée</Badge>}</div>
       {!native && <p className="agent-hint">Les connexions API sont disponibles dans l’app de bureau.</p>}</>}
+      <label className="settings-switch-row agent-thinking-switch"><span><strong>Connaît mon espace EpiDesk</strong><small>{isLocal ? 'Projets, tickets, agenda, début des notes et focus sont donnés au modèle à chaque message. Rien ne quitte l’ordinateur.' : `Projets, tickets, agenda, début des notes et focus sont envoyés à ${providerInfo[draft.provider].name} à chaque message.`}</small></span><input className="settings-switch" type="checkbox" role="switch" checked={knowsWorkspace(draft)} onChange={e => setDraft(a => ({ ...a, workspace: e.target.checked }))} disabled={busy} /></label>
       <button className="agent-advanced-toggle" type="button" aria-expanded={showAdvanced} onClick={() => setShowAdvanced(v => !v)}><Settings2 size={14}/> Instructions de l’agent <ChevronDown size={14} className={showAdvanced ? 'rotated' : ''}/></button>
       {showAdvanced && <Field label="Instructions"><textarea className="textarea" rows={5} value={draft.system} onChange={e => setDraft(a => ({ ...a, system: e.target.value }))} maxLength={20000} disabled={busy}/></Field>}
       {error && <p className="agent-error" role="alert">{error}</p>}
@@ -210,7 +212,8 @@ export function Agents({ open }: { open?: { agentId: string; id: string } }) {
             empty={<div className="agent-chat-empty"><h2>Nouvelle discussion</h2>{!agent.model && <p>Choisis un modèle pour commencer.</p>}<div className="agent-prompt-grid">{['Explique-moi un concept','Aide-moi à déboguer','Découpe mon projet','Relis mon code'].map((prompt, i) => <button onClick={() => { setText(['Explique-moi simplement le concept suivant : ', 'Aide-moi à comprendre et corriger cette erreur : ', 'Aide-moi à découper mon projet en étapes concrètes.', 'Relis mon code et explique les améliorations possibles : '][i]); composer.current?.focus(); }} key={prompt}>{prompt}</button>)}</div></div>} />
           <div className="agent-compose-area"><div className="agent-context"><FolderGit2 size={14}/><Select label="Contexte du projet" value={projectId} onChange={setProjectId} disabled={isPending} options={[{ value: '', label: 'Joindre un projet' }, ...data.projects.map(p => ({ value: p.id, label: p.name }))]}/>{project && <span>{Math.min(contextTickets.length, 20)} ticket{contextTickets.length !== 1 ? 's' : ''}</span>}{project && <IconButton label="Retirer le contexte projet" onClick={() => setProjectId('')} disabled={isPending}><X size={13}/></IconButton>}</div>
             <Composer agent={agent} text={text} onText={setText} pending={isPending} onSend={() => send()} onStop={() => stopChat(agent.id)} input={composer} title={`Envoyer à ${providerInfo[agent.provider].name} · Entrée pour envoyer, Maj + Entrée pour une nouvelle ligne`} />
-            {project && <div className="agent-compose-caption">{agent.provider === 'local' ? 'Le projet et ses tickets seront lus par le modèle local, sans quitter cet ordinateur.' : `Le projet et ses tickets seront partagés avec ${providerInfo[agent.provider].name}.`}</div>}
+            {knowsWorkspace(agent) && <div className="agent-compose-caption">{agent.provider === 'local' ? `${agent.name} voit tes projets, tickets, agenda et notes, en lecture seule.` : `Tes projets, tickets, agenda et notes sont envoyés à ${providerInfo[agent.provider].name} à chaque message.`}</div>}
+            {project && !knowsWorkspace(agent) && <div className="agent-compose-caption">{agent.provider === 'local' ? 'Le projet et ses tickets seront lus par le modèle local, sans quitter cet ordinateur.' : `Le projet et ses tickets seront partagés avec ${providerInfo[agent.provider].name}.`}</div>}
           </div>
         </div>
       </section>
