@@ -112,3 +112,5 @@
 /* Six providers: one row in the wide editor, two rows of three when narrow */
 .agent-provider-picker{grid-template-columns:repeat(6,minmax(0,1fr))}
 @media(max-width:850px){.agent-provider-picker{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* The composer already shows focus on its rounded frame: no second, square outline on the field inside it */
+.agent-composer textarea:focus-visible{outline:none}

@@ -49,3 +49,5 @@
   body.printing-note .app-shell,body.printing-note .workspace,body.printing-note .main-content,body.printing-note .notes-v3,body.printing-note .notes-v3-layout,body.printing-note .notes-v3-editor{display:block!important;overflow:visible!important;height:auto!important;max-height:none!important;position:static!important}
   body.printing-note .notes-v3-taglist{display:none!important}
 }
+/* Same for the tag field: a thin underline instead of the square outline */
+.notes-v3-taglist>input:focus-visible{outline:none;box-shadow:0 1px 0 var(--brand)}
