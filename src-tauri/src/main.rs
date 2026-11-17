@@ -314,8 +314,18 @@ pub(crate) struct Agent {
     pub(crate) id: String, pub(crate) provider: String, pub(crate) endpoint: String, pub(crate) model: String, pub(crate) system: String,
     #[serde(default)] pub(crate) thinking: bool,
 }
+/// A conversation message. Tool use adds two shapes: an assistant message carrying `tool_calls`, and a `tool` message
+/// answering one of them through `tool_call_id`.
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct Message { pub(crate) role: String, pub(crate) content: String }
+pub(crate) struct Message {
+    pub(crate) role: String,
+    #[serde(default)] pub(crate) content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub(crate) tool_calls: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub(crate) tool_call_id: Option<String>,
+}
+impl Message {
+    pub(crate) fn text(role: &str, content: String) -> Self { Message { role: role.into(), content, tool_calls: None, tool_call_id: None } }
+}
 
 pub(crate) fn endpoint(agent: &Agent, suffix: &str) -> Result<url::Url, String> {
     if agent.id.is_empty() || agent.id.len() > 100 || agent.endpoint.len() > 2048 { return Err("Configuration invalide".into()); }
@@ -418,7 +428,11 @@ async fn agent_models(agent: Agent) -> Result<Vec<String>, String> {
 }
 
 pub(crate) fn check_conversation(agent: &Agent, messages: &[Message]) -> Result<(), String> {
-    if messages.is_empty() || messages.len() > 100 || agent.system.len() > 20_000 || messages.iter().any(|m| !matches!(m.role.as_str(), "user" | "assistant") || m.content.len() > 100_000) {
+    // A turn with tools adds an assistant message and one result per tool call: more messages than a plain conversation.
+    let valid = |m: &Message| matches!(m.role.as_str(), "user" | "assistant" | "tool") && m.content.len() <= 100_000
+        && m.tool_calls.as_ref().is_none_or(|calls| m.role == "assistant" && calls.is_array() && calls.to_string().len() <= 400_000)
+        && m.tool_call_id.as_ref().is_none_or(|id| m.role == "tool" && id.len() <= 200);
+    if messages.is_empty() || messages.len() > 400 || agent.system.len() > 20_000 || !messages.iter().all(valid) {
         return Err("Conversation trop longue ou invalide. Ouvre une nouvelle conversation.".into());
     }
     Ok(())
@@ -433,7 +447,7 @@ async fn agent_chat(agent: Agent, messages: Vec<Message>) -> Result<String, Stri
     let (suffix, body) = if anthropic {
         ("messages", json!({"model":agent.model,"max_tokens":4096,"system":agent.system,"messages":messages}))
     } else {
-        let mut input = vec![Message { role: "system".into(), content: agent.system.clone() }];
+        let mut input = vec![Message::text("system", agent.system.clone())];
         input.extend(messages);
         ("chat/completions", json!({"model":agent.model,"messages":input,"stream":false}))
     };
@@ -443,6 +457,7 @@ async fn agent_chat(agent: Agent, messages: Vec<Message>) -> Result<String, Stri
 
 mod activity;
 mod account;
+mod agent_files;
 mod chat;
 mod files;
 mod local;
@@ -458,6 +473,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![load_workspace, save_workspace, list_backups, read_backup, export_workspace, import_workspace, export_calendar, pick_directory, open_directory, open_link, notify,
             add_attachments, open_attachment, remove_attachment, export_attachment, set_agent_key, agent_key_status, delete_agent_key, agent_models, agent_chat,
             chat::agent_chat_stream, chat::cancel_chat, files::save_media, files::read_media, files::media_folder, files::clean_files, files::export_text, files::import_calendar,
+            agent_files::agent_artifacts_dir, agent_files::agent_list, agent_files::agent_find, agent_files::agent_read, agent_files::agent_write, agent_files::agent_edit, agent_files::agent_open,
             local::local_status, local::local_choose_server, local::local_download, local::local_cancel_download, local::local_delete_model, local::local_open_models, local::local_stop,
             activity::activity_capability, activity::sample_activity, account::account_status, account::account_login, account::account_chat])
         .build(tauri::generate_context!()).expect("EpiDesk n’a pas pu démarrer");
@@ -540,7 +556,7 @@ mod tests {
     }
     #[test] fn chat_roundtrip_and_model_listing() {
         let (address, server) = mock_server(r#"{"choices":[{"message":{"content":"Bonjour depuis le serveur de test"}}]}"#);
-        let value = tauri::async_runtime::block_on(agent_chat(agent(&address), vec![Message { role:"user".into(),content:"Salut".into() }])).unwrap();
+        let value = tauri::async_runtime::block_on(agent_chat(agent(&address), vec![Message::text("user", "Salut".into())])).unwrap();
         assert_eq!(value,"Bonjour depuis le serveur de test");
         let request = server.join().unwrap();assert!(request.starts_with("POST /v1/chat/completions"));assert!(request.contains("Salut"));assert!(!request.contains("Authorization:"));
         let (address, server) = mock_server(r#"{"data":[{"id":"zeta"},{"id":"alpha"}]}"#);

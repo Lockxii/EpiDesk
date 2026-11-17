@@ -9,8 +9,12 @@ export const attachmentSchema = z.object({id,kind:z.enum(['file','link']),name:t
 export const ticketSchema = z.object({id, title:text(200).min(1), description:text(5000), projectId:text(100), status:id, priority:id, due:date, createdAt:text(50),color:z.union([hex,z.literal('')]).default(''),labels:z.array(text(40)).max(12).default([]),order:z.number().finite().default(0),checklist:z.array(z.object({id,text:text(300),done:z.boolean()})).max(100).default([]),comments:z.array(z.object({id,body:text(5000).min(1),author:text(70),at:text(50)})).max(500).default([]),attachments:z.array(attachmentSchema).max(30).default([])});
 export const noteSchema = z.object({id,title:text(160).min(1),body:text(40_000_000),format:z.enum(['plain','html']).default('plain'),pinned:z.boolean(),updatedAt:text(50),tags:z.array(text(30)).max(12).default([])});
 export const eventSchema = z.object({id,title:text(160).min(1),date:date.refine(s=>s!==''),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),duration:z.number().int().min(5).max(1440),kind:z.enum(['personal','deadline','campus']),location:text(300),color:z.union([hex,z.literal('')]).default(''),series:text(100).default('')});
-export const agentSchema = z.object({id,name:text(60).min(1),provider:z.enum(['openai','anthropic','gemini','ollama','compatible','local']),endpoint:text(2048).min(1),model:text(150),system:text(20000),color:hex,connection:z.enum(['api','account']).default('api'),thinking:z.boolean().default(false),workspace:z.boolean().optional()});
-export const conversationSchema = z.object({id,agentId:id,title:text(120),messages:z.array(z.object({id,role:z.enum(['user','assistant']),content:text(100_000),at:text(50)})).max(500),updatedAt:text(50)});
+export const agentSchema = z.object({id,name:text(60).min(1),provider:z.enum(['openai','anthropic','gemini','ollama','compatible','local']),endpoint:text(2048).min(1),model:text(150),system:text(20000),color:hex,connection:z.enum(['api','account']).default('api'),thinking:z.boolean().default(false),workspace:z.boolean().optional(),
+  // Tools: undefined follows the provider (on for the local model). `folders` are extra folders the agent may read and write, `autoWrite` skips the confirmation before changing a file.
+  tools:z.boolean().optional(),folders:z.array(text(1000)).max(10).default([]),autoWrite:z.boolean().default(false)});
+// What an agent did during an answer (shown under the message) and, when it reasons first, its reasoning.
+export const stepSchema = z.object({tool:text(40),label:text(400),ok:z.boolean(),root:text(1000).optional(),path:text(1000).optional(),args:text(1200).optional(),result:text(600).optional()});
+export const conversationSchema = z.object({id,agentId:id,title:text(120),messages:z.array(z.object({id,role:z.enum(['user','assistant']),content:text(100_000),at:text(50),thinking:text(20_000).optional(),steps:z.array(stepSchema).max(80).optional()})).max(500),updatedAt:text(50)});
 const sessionSchema = z.object({id,projectId:text(100),minutes:z.number().min(1).max(180),at:text(50)});
 export const resourceIcons = ['auto','letter','link','globe','code','book','graduation','sparkles','video','music','folder','calendar','mail','chat','tool','star'] as const;
 export const resourceSchema = z.object({id,name:text(80).min(1),url:text(2048),category:text(40).min(1),color:z.union([hex,z.literal('')]).default(''),icon:z.enum(resourceIcons).default('auto'),note:text(160).default(''),pinned:z.boolean().default(false)});
@@ -56,6 +60,7 @@ export type Note = z.infer<typeof noteSchema>;
 export type CalendarEvent = z.infer<typeof eventSchema>;
 export type Agent = z.infer<typeof agentSchema>;
 export type Conversation = z.infer<typeof conversationSchema>;
+export type Step = z.infer<typeof stepSchema>;
 export type Resource = z.infer<typeof resourceSchema>;
 export type Page = 'dashboard'|'projects'|'tickets'|'agenda'|'notes'|'agents'|'focus'|'resources'|'progression'|'profile'|'settings';
 export const uid = () => crypto.randomUUID();

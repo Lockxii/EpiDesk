@@ -4,7 +4,7 @@ import type { Agent, Workspace } from './model';
 import { knowsWorkspace, systemWithContext, workspaceContext } from './chat-context';
 
 const now = new Date('2027-02-01T10:00:00');
-const agent = (provider: Agent['provider'], workspace?: boolean): Agent => ({ id: 'a', name: 'Agent', provider, endpoint: 'http://127.0.0.1', model: 'm', system: 'Tu es un mentor.', color: '#ffffff', connection: 'api', thinking: false, workspace });
+const agent = (provider: Agent['provider'], workspace?: boolean): Agent => ({ id: 'a', name: 'Agent', provider, endpoint: 'http://127.0.0.1', model: 'm', system: 'Tu es un mentor.', color: '#ffffff', connection: 'api', thinking: false, workspace, folders: [], autoWrite: false });
 function sample(): Workspace {
   const data = initialWorkspace();
   data.profile.name = 'Alex';

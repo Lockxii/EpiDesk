@@ -13,7 +13,7 @@ const noon = (date: string) => new Date(`${date}T12:00:00`);
 const projectStates = { idea: 'à explorer', active: 'en cours', done: 'terminé' } as const;
 type Section = { heading: string; empty: string; lines: string[]; more?: number };
 
-export function workspaceContext(data: Workspace, now = new Date(), limit = 9000): string {
+export function workspaceContext(data: Workspace, now = new Date(), limit = 9000, canAct = false): string {
   const today = localDate(now), projectNames = new Map(data.projects.map(project => [project.id, project.name]));
   const open = data.tickets.filter(ticket => !ticketDone(ticket, data)), priorityRank = new Map(data.board.priorities.map((priority, index) => [priority.id, index]));
   /** "mar. 17 nov. 2026 (demain)": the date as written in the app, then what it means today. */
@@ -54,12 +54,12 @@ export function workspaceContext(data: Workspace, now = new Date(), limit = 9000
 
   const week = weekFocus(data.sessions, now).reduce((sum, item) => sum + item.minutes, 0);
   const result = [
-    '--- Espace EpiDesk de l’utilisateur (lecture seule) ---',
+    canAct ? '--- Espace EpiDesk de l’utilisateur ---' : '--- Espace EpiDesk de l’utilisateur (lecture seule) ---',
     'Voici l’espace de travail EpiDesk de la personne à qui tu parles : ses projets, ses tickets, son agenda, ses notes et son temps de focus. Tu les vois, donc réponds directement à ses questions sur son travail, ses échéances et ses priorités, sans lui demander de les recopier.',
     [data.profile.name && `Prénom ou pseudo : ${data.profile.name}`, data.profile.course && `formation : ${data.profile.course}`, data.profile.campus && `campus : ${data.profile.campus}`].filter(Boolean).join(' · '),
     `Aujourd’hui : ${now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`,
   ].filter(Boolean);
-  const rules = '\nRègles : tutoie toujours cette personne (tu, ton, tes), jamais « vous ». Reprends les dates et les mentions entre parenthèses (« demain », « en retard de 2 jours ») telles qu’elles sont écrites ci-dessus, sans les recalculer. Ne cite que ce qui figure ci-dessus ; si une information manque, dis-le. Tu ne peux rien modifier dans EpiDesk : pour un changement, indique quoi faire dans l’app.';
+  const rules = '\nRègles : tutoie toujours cette personne (tu, ton, tes), jamais « vous ». Reprends les dates et les mentions entre parenthèses (« demain », « en retard de 2 jours ») telles qu’elles sont écrites ci-dessus, sans les recalculer. Ne cite que ce qui figure ci-dessus ; si une information manque, dis-le. Ne récite pas cet espace quand on ne te le demande pas : à un simple bonjour, réponds simplement. ' + (canAct ? 'Pour agir dans EpiDesk, utilise les outils décrits plus bas.' : 'Tu ne peux rien modifier dans EpiDesk : pour un changement, indique quoi faire dans l’app.');
   let size = result.join('\n').length + rules.length, cut = false;
   for (const section of sections) {
     const heading = section.lines.length ? `\n${section.heading} :` : `\n${section.empty}`;
@@ -77,12 +77,15 @@ export function workspaceContext(data: Workspace, now = new Date(), limit = 9000
 }
 
 /** The agent's instructions, followed by the workspace summary when this agent is allowed to know it. */
-export function systemWithContext(agent: Agent, data: Workspace, now = new Date()): string {
-  if (!knowsWorkspace(agent)) return agent.system;
-  // The desktop side accepts 20 000 bytes of instructions: the summary takes what the user's own instructions leave.
-  const base = agent.system.trim(), encoder = new TextEncoder(), budget = 19_000 - encoder.encode(base).length;
-  if (budget < 1200) return agent.system;
-  let context = workspaceContext(data, now, Math.min(9000, budget));
-  while (encoder.encode(context).length > budget) context = context.slice(0, Math.floor(context.length * 0.9));
-  return base ? `${base}\n\n${context}` : context;
+export function systemWithContext(agent: Agent, data: Workspace, now = new Date(), tools = ''): string {
+  // The desktop side accepts 20 000 bytes of instructions: the summary takes what the user's own instructions and the tool rules leave.
+  const base = agent.system.trim(), encoder = new TextEncoder(), budget = 19_000 - encoder.encode(base).length - encoder.encode(tools).length;
+  const parts = [base];
+  if (knowsWorkspace(agent) && budget >= 1200) {
+    let context = workspaceContext(data, now, Math.min(9000, budget), !!tools);
+    while (encoder.encode(context).length > budget) context = context.slice(0, Math.floor(context.length * 0.9));
+    parts.push(context);
+  }
+  if (tools && budget >= 0) parts.push(tools);
+  return parts.length === 1 ? agent.system : parts.filter(Boolean).join('\n\n');
 }

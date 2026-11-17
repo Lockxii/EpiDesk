@@ -62,19 +62,34 @@ export const usesAccount = (agent:Agent) => agent.connection==='account' && (acc
 export type AccountStatus = { installed:boolean; tool:string; version:string; logged_in:boolean|null; detail:string };
 export const accountStatus = (provider:Agent['provider']) => native ? invoke<AccountStatus>('account_status',{provider}) : Promise.reject(new Error('Disponible dans l’application de bureau'));
 export const accountLogin = (provider:Agent['provider']) => native ? invoke('account_login',{provider}) : Promise.reject(new Error('Disponible dans l’application de bureau'));
-function accountPrompt(agent:Agent,messages:Conversation['messages']){
+/** A message as the model server receives it. Tool use adds assistant messages carrying `tool_calls` and `tool` messages answering them. */
+export type WireMessage = { role:'user'|'assistant'|'tool'; content:string; tool_calls?:{id:string;type:'function';function:{name:string;arguments:string}}[]; tool_call_id?:string };
+export type ToolCall = { id:string; name:string; arguments:string };
+function accountPrompt(agent:Agent,messages:Pick<Conversation['messages'][number],'role'|'content'>[]){
   const transcript=messages.map(message=>`${message.role==='user'?'Utilisateur':'Assistant'} :\n${message.content}`).join('\n\n');
   return [agent.system.trim()?`Instructions :\n${agent.system.trim()}`:'','Conversation :',transcript,'Réponds uniquement au dernier message de l’utilisateur, sans utiliser d’outils ni modifier de fichiers.'].filter(Boolean).join('\n\n');
 }
 // Streamed answers: `onEvent` receives each piece of text as it is written. Account tools (Codex, Claude Code, Gemini CLI) answer in one piece.
-export type ChatEvent = { type:'status'; text:string } | { type:'delta'; text:string };
-export type ChatOutcome = { text:string; cancelled:boolean };
-export function streamChat(agent:Agent,messages:Conversation['messages'],request:string,onEvent:(event:ChatEvent)=>void):Promise<ChatOutcome> {
+// `thinking` events carry the model's reasoning when it reasons before answering. With `tools`, an answer may end with tool calls to run.
+export type ChatEvent = { type:'status'; text:string } | { type:'delta'; text:string } | { type:'thinking'; text:string } | { type:'tool'; name:string; size:number };
+export type ChatOutcome = { text:string; cancelled:boolean; tool_calls:ToolCall[] };
+export function streamChat(agent:Agent,messages:WireMessage[],request:string,onEvent:(event:ChatEvent)=>void,tools?:unknown[]):Promise<ChatOutcome> {
   if(!native) return Promise.reject(new Error('Ouvre l’application de bureau pour discuter avec tes agents'));
-  if(usesAccount(agent)) return invoke<string>('account_chat',{provider:agent.provider,model:agent.model,prompt:accountPrompt(agent,messages)}).then(text=>({text,cancelled:false}));
+  if(usesAccount(agent)) return invoke<string>('account_chat',{provider:agent.provider,model:agent.model,prompt:accountPrompt(agent,messages.filter(message=>message.role!=='tool') as {role:'user'|'assistant';content:string}[])}).then(text=>({text,cancelled:false,tool_calls:[]}));
   const channel=new Channel<ChatEvent>(); channel.onmessage=onEvent;
-  return invoke<ChatOutcome>('agent_chat_stream',{agent,messages:messages.map(({role,content})=>({role,content})),request,onEvent:channel});
+  return invoke<ChatOutcome>('agent_chat_stream',{agent,messages,request,tools:tools?.length?tools:null,onEvent:channel}).then(outcome=>({...outcome,tool_calls:outcome.tool_calls??[]}));
 }
+// Files an agent may reach through its tools: always a root folder plus a path inside it (checked again on the desktop side).
+export type FileEntry = { name:string; dir:boolean; size:number };
+export type FoundFile = { root:string; path:string; line:number|null; text:string|null };
+export const agentArtifactsDir = () => native ? invoke<string>('agent_artifacts_dir') : desktopOnly<string>();
+export const agentList = (root:string,relative:string) => invoke<FileEntry[]>('agent_list',{root,relative});
+export const agentFind = (roots:string[],query:string,content:boolean) => invoke<FoundFile[]>('agent_find',{roots,query,content});
+export const agentRead = (root:string,relative:string) => invoke<{content:string;truncated:boolean;size:number}>('agent_read',{root,relative});
+export const agentWrite = (root:string,relative:string,content:string) => invoke<{created:boolean;path:string}>('agent_write',{root,relative,content});
+export const agentEdit = (root:string,relative:string,find:string,replace:string) => invoke<{path:string}>('agent_edit',{root,relative,find,replace});
+/** Resolves to false when the file, of a kind that could run when opened, was shown in its folder instead. */
+export const agentOpen = (root:string,relative:string,reveal=false) => native ? invoke<boolean>('agent_open',{root,relative,reveal}) : desktopOnly<boolean>();
 export const cancelChat = (request:string) => native ? invoke('cancel_chat',{request}).then(()=>undefined,()=>undefined) : Promise.resolve();
 // Local model run by llama-server (started on demand by the desktop app).
 export type LocalStatus = { server:string|null; version:string; models:{name:string;size:number}[]; running:string|null; download:{name:string;received:number;total:number}|null; folder:string };
@@ -83,7 +98,7 @@ export const localModels = [
   { file:'Ternary-Bonsai-2-9B-PQ2_0.gguf', name:'Bonsai 2 · 9B (PQ2_0)', size:2.42e9, detail:'2,4 Go · plus rapide, demande la version PrismML de llama.cpp' },
 ] as const;
 export const localLinks = { model:'https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf', engine:'https://github.com/PrismML-Eng/llama.cpp/releases/latest', upstream:'https://github.com/ggml-org/llama.cpp/releases' } as const;
-const desktopOnly = () => Promise.reject(new Error('Disponible dans l’application de bureau'));
+function desktopOnly<T=never>():Promise<T> { return Promise.reject(new Error('Disponible dans l’application de bureau')); }
 export const localStatus = () => native ? invoke<LocalStatus>('local_status') : desktopOnly();
 export const localChooseServer = () => native ? invoke<string|null>('local_choose_server') : desktopOnly();
 export const localDownload = (file:string) => native ? invoke<void>('local_download',{file}) : desktopOnly();

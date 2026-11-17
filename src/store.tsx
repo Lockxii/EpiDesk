@@ -12,7 +12,7 @@ type Setter = (change:Workspace|((prev:Workspace)=>Workspace))=>void;
 export type ToastAction = {label:string;run:()=>void};
 type Toast = {id:number,text:string,error:boolean,action?:ToastAction};
 type StoreValue = {
-  data:Workspace;update:Setter;ready:boolean;loadError:string;saveError:string;
+  data:Workspace;update:Setter;current:()=>Workspace;ready:boolean;loadError:string;saveError:string;
   toast:(message:string,error?:boolean,action?:ToastAction)=>void;
   timer:Timer;setTimer:React.Dispatch<React.SetStateAction<Timer>>;
   finishTimer:()=>void;activityError:string;
@@ -42,6 +42,7 @@ export function Store({children}:{children:ReactNode}) {
     try {await task;setSaveError('');} catch(e){dirty.current=true;setSaveError(errorText(e));throw e;} finally {if(queue.current===task)setSaving(false);}
   },[]);
   const update=useCallback<Setter>((change)=>{const next=typeof change==='function'?change(dataRef.current):change;if(next===dataRef.current)return;dataRef.current=next;setData(next);dirty.current=true;clearTimeout(pending.current);pending.current=setTimeout(()=>{void flush().catch(()=>{});},300);},[flush]);
+  const current=useCallback(()=>dataRef.current,[]);
   const recover=useCallback(async(value:Workspace)=>{const prepared=await prepareWorkspace(value);await persistData(prepared);dataRef.current=prepared;setData(prepared);dirty.current=false;setLoadError('');setReady(true);},[]);
   const retrySave=useCallback(()=>{void flush().catch(()=>{});},[flush]);
   useEffect(()=>{let alive=true;loadData().then(async value=>{if(!alive)return;if(value){dataRef.current=value;setData(value);}setReady(true);
@@ -83,7 +84,7 @@ export function Store({children}:{children:ReactNode}) {
     }catch(e){if(alive){setActivityError(errorText(e));previous=null;}}finally{busy=false;}};
     void poll();const interval=setInterval(()=>{void poll();},5000);window.addEventListener('epidesk:flush-editors',commit);return()=>{alive=false;clearInterval(interval);window.removeEventListener('epidesk:flush-editors',commit);commit();};
   },[tracking,update]);
-  const value=useMemo<StoreValue>(()=>({data,update,ready,loadError,saveError,toast,timer,setTimer,finishTimer,activityError,retrySave,flush,recover}),[data,update,ready,loadError,saveError,toast,timer,finishTimer,activityError,retrySave,flush,recover]);
+  const value=useMemo<StoreValue>(()=>({data,update,current,ready,loadError,saveError,toast,timer,setTimer,finishTimer,activityError,retrySave,flush,recover}),[data,update,current,ready,loadError,saveError,toast,timer,finishTimer,activityError,retrySave,flush,recover]);
   const status=useMemo(()=>({saving,toasts,dismissToast}),[saving,toasts,dismissToast]);
   return <Context.Provider value={value}><StatusContext.Provider value={status}><SecondsContext.Provider value={seconds}>{children}</SecondsContext.Provider></StatusContext.Provider></Context.Provider>;
 }

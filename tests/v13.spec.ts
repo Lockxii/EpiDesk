@@ -210,7 +210,7 @@ test('the local agent knows the workspace by default, online agents only when sw
   await expect(dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' })).not.toBeChecked();
   await dialog.getByRole('button', { name: 'Local', exact: true }).click();
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
-  await expect(page.locator('.agent-compose-caption')).toHaveText('Bonsai voit tes projets, tickets, agenda et notes, en lecture seule.');
+  await expect(page.locator('.agent-compose-caption')).toHaveText('Bonsai voit tes projets, tickets, agenda et notes, et peut agir dessus.');
   await page.getByRole('button', { name: 'Ajouter un agent', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Nouvel agent' });
   await dialog.getByRole('button', { name: 'Ollama', exact: true }).click();
@@ -225,4 +225,56 @@ test('the local agent knows the workspace by default, online agents only when sw
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
   await expect(page.locator('.agent-compose-caption')).toHaveText('Tes projets, tickets, agenda et notes sont envoyés à Ollama à chaque message.');
   await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.provider}:${agent.workspace}`)).toEqual(['local:undefined', 'ollama:true']);
+});
+
+test('an agent’s reasoning and actions are shown, and its tools can be switched from the chat', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await open(page, data => {
+    data.agents.push({ id: 'agent-l', name: 'Bonsai', provider: 'local', endpoint: 'http://127.0.0.1', model: 'Ternary-Bonsai-2-9B-Q2_0.gguf', system: '', color: '#ffffff', connection: 'api', thinking: false, folders: [], autoWrite: false },
+      { id: 'agent-c', name: 'Claude', provider: 'anthropic', endpoint: 'https://api.anthropic.com/v1', model: 'm', system: '', color: '#ffffff', connection: 'api', thinking: false, folders: [], autoWrite: false });
+    data.conversations.push({ id: 'conv-l', agentId: 'agent-l', title: 'Projet portfolio', updatedAt: now(), messages: [{ id: 'm1', role: 'user', content: 'Crée le projet Portfolio et une fiche', at: now() },
+      { id: 'm2', role: 'assistant', content: 'Le projet **Portfolio** est créé.', at: now(), thinking: 'Il faut appeler create_project puis create_artifact.', steps: [{ tool: 'create_project', label: 'Projet créé : Portfolio', ok: true }, { tool: 'create_artifact', label: 'Artefact créé : fiche.md', ok: true, root: 'C:/docs/EpiDesk', path: 'fiche.md' }, { tool: 'update_ticket', label: 'Aucun ticket nommé « Maquette ».', ok: false }] }] });
+  });
+  await page.getByRole('navigation', { name: 'Outils' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.locator('.agent-history-item > button').first().click();
+  // The reasoning is folded until asked for.
+  const reasoning = page.locator('.agent-reasoning');
+  await expect(reasoning.locator('summary')).toHaveText('Raisonnement');
+  await expect(reasoning.locator('pre')).toBeHidden();
+  await reasoning.locator('summary').click();
+  await expect(reasoning.locator('pre')).toHaveText('Il faut appeler create_project puis create_artifact.');
+  const steps = page.getByRole('list', { name: 'Actions de l’agent' }).locator('li');
+  await expect(steps).toHaveText(['Projet créé : Portfolio', 'Artefact créé : fiche.mdOuvrir', 'Aucun ticket nommé « Maquette ».']);
+  await expect(steps.nth(2)).toHaveClass(/is-failed/);
+  await expect(steps.nth(1).getByRole('button', { name: 'Afficher fiche.md dans son dossier' })).toBeVisible();
+  await expect(page.locator('.agent-markdown strong')).toHaveText('Portfolio');
+  // Local agents act with tools unless switched off; the switches sit under the composer.
+  const options = page.getByRole('group', { name: 'Options de l’agent' });
+  await expect(options.getByRole('button', { name: 'Outils' })).toHaveAttribute('aria-pressed', 'true');
+  await options.getByRole('button', { name: 'Outils' }).click();
+  await options.getByRole('button', { name: 'Réflexion' }).click();
+  await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.name}:${agent.tools}:${agent.thinking}`)).toEqual(['Bonsai:false:true', 'Claude:undefined:false']);
+  await page.getByRole('button', { name: 'Configurer cet agent', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Configurer l’agent' });
+  await expect(dialog.getByRole('switch', { name: 'Peut agir avec des outils' })).not.toBeChecked();
+  await dialog.getByRole('switch', { name: 'Peut agir avec des outils' }).check();
+  await expect(dialog.getByText('Dossiers accessibles', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('switch', { name: 'Modifier les fichiers sans demander' })).not.toBeChecked();
+  await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect.poll(async () => (await saved(page)).agents[0].tools).toBe(true);
+  // The quick chat can take most of the window, and remembers it.
+  await page.keyboard.press('Control+j');
+  const panel = page.getByRole('dialog', { name: 'Chat rapide' });
+  const width = async () => (await panel.boundingBox())!.width;
+  const small = await width();
+  await panel.getByRole('button', { name: 'Agrandir le chat' }).click();
+  await expect(panel).toHaveClass(/is-large/);
+  expect(await width()).toBeGreaterThan(small + 200);
+  await expect(panel.getByRole('button', { name: 'Ouvrir dans la page Agents' })).toBeVisible();
+  await page.getByRole('button', { name: 'Fermer le chat rapide' }).click();
+  await page.keyboard.press('Control+j');
+  await expect(panel).toHaveClass(/is-large/);
+  await panel.getByRole('button', { name: 'Réduire le chat' }).click();
+  await expect(panel).not.toHaveClass(/is-large/);
+  expect(errors).toEqual([]);
 });

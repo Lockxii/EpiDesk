@@ -93,3 +93,21 @@ export function parseMarkdown(source: string, depth = 0): Block[] {
 
 /** Hides the reasoning a local model may write before its answer. */
 export const withoutReasoning = (text: string) => text.replace(/^\s*<think>[\s\S]*?(?:<\/think>\s*|$)/, '');
+
+const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const inlineHtml = (parts: Inline[]): string => parts.map(part => part.type === 'text' ? escapeHtml(part.text).replace(/\n/g, '<br>') : part.type === 'code' ? `<code>${escapeHtml(part.text)}</code>` : part.type === 'link' ? `<a href="${escapeHtml(part.href)}">${inlineHtml(part.children)}</a>` : `<${part.type === 'strong' ? 'b' : part.type === 'em' ? 'i' : 's'}>${inlineHtml(part.children)}</${part.type === 'strong' ? 'b' : part.type === 'em' ? 'i' : 's'}>`).join('');
+/** HTML of a Markdown text, limited to what a note may contain (it still goes through the note sanitizer). Tables become one line per row. */
+export function markdownToHtml(source: string): string {
+  const render = (blocks: Block[]): string => blocks.map(block => {
+    switch (block.type) {
+      case 'paragraph': return `<p>${inlineHtml(block.inline)}</p>`;
+      case 'heading': return `<${block.level <= 1 ? 'h1' : 'h2'}>${inlineHtml(block.inline)}</${block.level <= 1 ? 'h1' : 'h2'}>`;
+      case 'code': return `<pre>${escapeHtml(block.text)}</pre>`;
+      case 'list': return `<${block.ordered ? 'ol' : 'ul'}>${block.items.map(item => `<li>${item.length === 1 && item[0].type === 'paragraph' ? inlineHtml(item[0].inline) : render(item)}</li>`).join('')}</${block.ordered ? 'ol' : 'ul'}>`;
+      case 'quote': return `<blockquote>${render(block.blocks)}</blockquote>`;
+      case 'table': return [block.head, ...block.rows].map(row => `<p>${row.map(inlineHtml).join(' · ')}</p>`).join('');
+      default: return '<hr>';
+    }
+  }).join('');
+  return render(parseMarkdown(source));
+}

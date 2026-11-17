@@ -114,3 +114,40 @@
 @media(max-width:850px){.agent-provider-picker{grid-template-columns:repeat(3,minmax(0,1fr))}}
 /* The composer already shows focus on its rounded frame: no second, square outline on the field inside it */
 .agent-composer textarea:focus-visible{outline:none}
+/* Tools: what the agent did, its reasoning, confirmations, switches, large chat (1.3) */
+.agent-reasoning{margin:0 0 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);font-size:11.5px}
+.agent-reasoning>summary{display:flex;align-items:center;gap:7px;padding:7px 11px;cursor:pointer;color:var(--muted);font:500 11px Poppins,sans-serif;list-style:none;user-select:none}
+.agent-reasoning>summary::-webkit-details-marker{display:none}
+.agent-reasoning[open]>summary{border-bottom:1px solid var(--line)}
+.agent-reasoning.is-live>summary{color:#8fa3ff}
+.agent-reasoning>pre{margin:0;padding:10px 12px;max-height:220px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:11.5px/1.65 'IBM Plex Sans',sans-serif;color:var(--muted)}
+.agent-steps{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:5px}
+.agent-steps>li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);font:500 11.5px Poppins,sans-serif;min-width:0}
+.agent-step-icon{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;flex-shrink:0;background:#3bb99022;color:#3bb990}
+.agent-steps>li.is-failed .agent-step-icon{background:#ff5a3a22;color:#ff8062}
+.agent-steps>li.is-failed .agent-step-label{color:var(--muted)}
+.agent-step-label{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.45}
+.agent-step-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.agent-step-actions>button:first-child{padding:3px 9px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:600 10.5px Poppins,sans-serif;cursor:pointer}
+.agent-step-actions>button:first-child:hover{border-color:var(--brand);color:var(--brand)}
+.agent-step-actions .icon-button{width:24px;height:24px;min-height:24px;padding:3px}
+.agent-confirm{display:flex;flex-direction:column;gap:8px;margin:0 0 10px;padding:12px 14px;border:1px solid #e6b85c80;border-radius:10px;background:#e6b85c12}
+.agent-confirm>strong{font:600 12px Poppins,sans-serif}
+.agent-confirm>code{font:11.5px 'Fira Code',Consolas,monospace;overflow-wrap:anywhere}
+.agent-confirm>pre{margin:0;padding:9px 11px;max-height:170px;overflow:auto;border:1px solid var(--line);border-radius:7px;background:var(--bg);font:11px/1.6 'Fira Code',Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.agent-confirm>div{display:flex;gap:8px}
+.agent-toggles{display:flex;gap:6px;margin-top:8px}
+.agent-toggles>button{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:none;color:var(--muted);font:500 10.5px Poppins,sans-serif;cursor:pointer}
+.agent-toggles>button:hover:enabled{color:var(--text)}
+.agent-toggles>button.active{border-color:var(--brand);color:var(--text);background:color-mix(in srgb,var(--brand) 16%,transparent)}
+.agent-toggles>button:disabled{opacity:.55;cursor:default}
+.quick-chat .agent-toggles{margin:-4px 12px 10px}
+.agent-folders{display:flex;flex-direction:column;gap:7px;padding:2px 0 4px}
+.agent-folders-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.agent-folders-head strong{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:600}
+.agent-folder{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface2)}
+.agent-folder code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px 'Fira Code',Consolas,monospace}
+.quick-chat.is-large{width:min(1080px,calc(100vw - 44px));height:calc(100vh - 44px)}
+.quick-chat.is-large .agent-transcript{padding:22px 26px}
+.quick-chat.is-large .agent-markdown,.quick-chat.is-large .agent-message-text{font-size:14px}
+.quick-chat.is-large .agent-message{max-width:900px}
