@@ -58,7 +58,8 @@ test('agents: CRUD local connectors, honest preview error, conversation persiste
   await dialog.getByLabel('Nom', { exact: true }).fill('Ollama labo');
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
   await expect(page.locator('.agent-chat-head')).toContainText('Ollama labo');
-  await page.getByRole('button', { name: 'Ajouter un agent', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Agent', exact: true }).click();
+  await page.getByRole('option', { name: 'Ajouter un agent' }).click();
   dialog = page.getByRole('dialog', { name: 'Nouvel agent' });
   await dialog.getByRole('button', { name: 'Compatible', exact: true }).click();
   await dialog.getByLabel('Nom', { exact: true }).fill('LM Studio test');

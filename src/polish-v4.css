@@ -416,8 +416,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .progress-heatmap-legend{display:flex;align-items:center;gap:4px;font-size:9px;color:var(--muted)}
 .progress-heatmap-legend>i{width:12px;height:12px}
 .progress-heatmap-legend>span{margin:0 4px}
-.heat-tooltip{position:absolute;z-index:20;width:230px;translate:-50% calc(-100% - 10px);padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid color-mix(in srgb,var(--muted) 30%,var(--line));box-shadow:0 10px 30px -10px #000a;font-size:11px;pointer-events:none;animation:fade-in .12s var(--ease-out)}
-.heat-tooltip.from-left{translate:-20px calc(-100% - 10px)}
+.heat-tooltip{position:fixed;inset:auto;margin:0;overflow:visible;color:var(--text);z-index:20;width:230px;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid color-mix(in srgb,var(--muted) 30%,var(--line));box-shadow:0 10px 30px -10px #000a;font-size:11px;pointer-events:none;animation:fade-in .12s var(--ease-out)}
 .heat-tooltip>strong{display:block;font-weight:600;text-transform:capitalize;margin-bottom:2px}
 .heat-tooltip-total{display:block;color:var(--muted);margin-bottom:6px}
 .heat-tooltip>small{display:block;font-size:9px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:8px 0 3px}

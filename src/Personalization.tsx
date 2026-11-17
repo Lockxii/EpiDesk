@@ -39,7 +39,7 @@ function Card({ icon, title, children, aside }: { icon: ReactNode; title: string
   return <section className="panel settings-card"><div className="workspace-section-heading"><div className="section-icon">{icon}</div><h2>{title}</h2>{aside}</div>{children}</section>;
 }
 
-const pageNames: [Settings['startPage'], string][] = [['dashboard', 'Accueil'], ['projects', 'Projets'], ['tickets', 'Tickets'], ['agenda', 'Agenda'], ['notes', 'Notes'], ['focus', 'Focus'], ['progression', 'Progression'], ['resources', 'Liens'], ['agents', 'Agents']];
+const pageNames: [Settings['startPage'], string][] = [['dashboard', 'Accueil'], ['projects', 'Projets'], ['tickets', 'Tickets'], ['agenda', 'Agenda'], ['reminders', 'Rappels'], ['notes', 'Notes'], ['focus', 'Focus'], ['progression', 'Progression'], ['resources', 'Liens'], ['agents', 'Agents']];
 const fontOptions = fontChoices.map(font => ({ value: font.id, label: `${font.name} · ${font.group}` }));
 
 export type SettingsSection = 'interface' | 'home' | 'tickets' | 'focus' | 'agenda' | 'notes' | 'data';

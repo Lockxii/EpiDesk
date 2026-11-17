@@ -2,3 +2,7 @@
 @media(max-width:1050px){.focus-v2-grid{grid-template-columns:minmax(0,1.25fr) minmax(270px,1fr);gap:14px}.focus-switcher button{font-size:11px;padding:9px}.focus-switcher button svg{display:none}.focus-digits{font-size:80px}.focus-workbench,.focus-activity,.focus-week,.focus-links{padding:19px!important}}
 @media(max-width:760px){.focus-v2-grid{grid-template-columns:1fr}.focus-activity{min-height:300px}.focus-digits{font-size:88px}.focus-v2 .page-head{gap:10px;flex-wrap:wrap}.focus-sessions time{display:none}}
 @media(prefers-reduced-motion:reduce){.focus-v2 *{transition:none!important}}html[data-motion=reduce] .focus-v2 *{transition:none!important}
+/* The real icon of an application, when the desktop side could read it: no coloured tile behind it */
+.focus-app-mark.has-icon{background:color-mix(in srgb,var(--surface3) 55%,transparent)!important;border-color:var(--line)!important;padding:0}
+.focus-app-mark>img{display:block;width:68%;height:68%;object-fit:contain;image-rendering:auto;animation:fade-in .25s var(--ease-out)}
+[data-motion="reduce"] .focus-app-mark>img{animation:none}

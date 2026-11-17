@@ -21,7 +21,8 @@ test('search reaches notes, events, links and conversations', async ({ page }) =
     data.agents.push({ id: 'agent-a', name: 'Mentor', provider: 'ollama', endpoint: 'http://localhost:11434/v1', model: 'm', system: '', color: '#ffffff', connection: 'api', thinking: false });
     data.conversations.push({ id: 'conv-a', agentId: 'agent-a', title: 'Pointeurs en C', messages: [{ id: 'm1', role: 'user', content: 'Explique les pointeurs', at: now() }], updatedAt: now() });
   });
-  const search = async (text: string) => { await page.keyboard.press('Control+k'); await page.getByLabel('Rechercher une action').fill(text); };
+  // A closed window leaves a fading copy of itself for a moment (hidden from assistive tools): the field is looked for in the live dialog.
+  const search = async (text: string) => { await page.keyboard.press('Control+k'); await page.getByRole('dialog', { name: 'Rechercher' }).getByLabel('Rechercher une action').fill(text); };
   // A word that only appears inside the note body.
   await search('mystère');
   await expect(page.locator('.palette-list>button')).toHaveCount(1);
@@ -160,9 +161,10 @@ test('quick chat opens over any page and a local agent can be set up', async ({ 
   await expect(dialog.getByLabel('Nom', { exact: true })).toHaveValue('Bonsai');
   await expect(dialog).toContainText('Le modèle local fonctionne dans l’application de bureau.');
   await expect(dialog.getByLabel('Adresse API', { exact: true })).toHaveCount(0);
-  await dialog.getByRole('switch', { name: 'Réfléchir avant de répondre' }).check();
+  await dialog.getByRole('slider', { name: 'Niveau de réflexion' }).fill('3');
+  await expect(dialog).toContainText('Jusqu’à une minute de raisonnement.');
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
-  await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.provider}:${agent.thinking}`)).toEqual(['local:true']);
+  await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.provider}:${agent.thinking}:${agent.effort}`)).toEqual(['local:true:high']);
   // From another page, the panel talks to that agent.
   await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Accueil', exact: true }).click();
   await page.getByRole('button', { name: 'Chat rapide', exact: true }).click();
@@ -204,36 +206,42 @@ test('the local agent knows the workspace by default, online agents only when sw
   await page.locator('.agent-provider-card').filter({ hasText: 'Local' }).click();
   let dialog = page.getByRole('dialog', { name: 'Nouvel agent' });
   await expect(dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' })).toBeChecked();
+  // The model runs here; with web search on (the default with tools), only its searches leave the computer.
+  await expect(dialog).toContainText('seules ses recherches web en sortent.');
+  await dialog.getByRole('switch', { name: 'Recherche sur internet' }).uncheck();
   await expect(dialog).toContainText('Rien ne quitte l’ordinateur.');
+  await dialog.getByRole('switch', { name: 'Recherche sur internet' }).check();
   // Switching to an online provider goes back to that provider's default: nothing is shared unless asked.
   await dialog.getByRole('button', { name: 'Ollama', exact: true }).click();
   await expect(dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' })).not.toBeChecked();
   await dialog.getByRole('button', { name: 'Local', exact: true }).click();
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
-  await expect(page.locator('.agent-compose-caption')).toHaveText('Bonsai voit tes projets, tickets, agenda et notes, et peut agir dessus.');
-  await page.getByRole('button', { name: 'Ajouter un agent', exact: true }).click();
+  // Under the message field: the agent in use, and nothing to read.
+  await expect(page.getByRole('combobox', { name: 'Agent', exact: true })).toHaveText('Bonsai');
+  await expect(page.locator('.agent-compose-caption')).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Agent', exact: true }).click();
+  await page.getByRole('option', { name: 'Ajouter un agent' }).click();
   dialog = page.getByRole('dialog', { name: 'Nouvel agent' });
   await dialog.getByRole('button', { name: 'Ollama', exact: true }).click();
   await dialog.getByLabel('Modèle', { exact: true }).fill('m');
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
   await expect(page.locator('.agent-chat-head')).toContainText('Ollama');
-  await expect(page.locator('.agent-compose-caption')).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Agent', exact: true })).toHaveText('Ollama');
   await page.getByRole('button', { name: 'Configurer cet agent', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Configurer l’agent' });
   await dialog.getByRole('switch', { name: 'Connaît mon espace EpiDesk' }).check();
-  await expect(dialog).toContainText('sont envoyés à Ollama à chaque message.');
+  await expect(dialog).toContainText('Tes projets, tickets, agenda et notes sont envoyés à Ollama à chaque message.');
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
-  await expect(page.locator('.agent-compose-caption')).toHaveText('Tes projets, tickets, agenda et notes sont envoyés à Ollama à chaque message.');
   await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.provider}:${agent.workspace}`)).toEqual(['local:undefined', 'ollama:true']);
 });
 
-test('an agent’s reasoning and actions are shown, and its tools can be switched from the chat', async ({ page }) => {
+test('an agent’s reasoning and actions are shown; the agent, a project and the reasoning level are picked under the message field', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await open(page, data => {
     data.agents.push({ id: 'agent-l', name: 'Bonsai', provider: 'local', endpoint: 'http://127.0.0.1', model: 'Ternary-Bonsai-2-9B-Q2_0.gguf', system: '', color: '#ffffff', connection: 'api', thinking: false, folders: [], autoWrite: false },
       { id: 'agent-c', name: 'Claude', provider: 'anthropic', endpoint: 'https://api.anthropic.com/v1', model: 'm', system: '', color: '#ffffff', connection: 'api', thinking: false, folders: [], autoWrite: false });
     data.conversations.push({ id: 'conv-l', agentId: 'agent-l', title: 'Projet portfolio', updatedAt: now(), messages: [{ id: 'm1', role: 'user', content: 'Crée le projet Portfolio et une fiche', at: now() },
-      { id: 'm2', role: 'assistant', content: 'Le projet **Portfolio** est créé.', at: now(), thinking: 'Il faut appeler create_project puis create_artifact.', steps: [{ tool: 'create_project', label: 'Projet créé : Portfolio', ok: true }, { tool: 'create_artifact', label: 'Artefact créé : fiche.md', ok: true, root: 'C:/docs/EpiDesk', path: 'fiche.md' }, { tool: 'update_ticket', label: 'Aucun ticket nommé « Maquette ».', ok: false }] }] });
+      { id: 'm2', role: 'assistant', content: 'Le projet **Portfolio** est créé.', at: now(), thinking: 'Il faut appeler create_project puis create_artifact.', steps: [{ tool: 'create_project', label: 'Projet créé : Portfolio', ok: true }, { tool: 'create_artifact', label: 'Artefact créé : fiche.md', ok: true, root: 'C:/docs/EpiDesk', path: 'fiche.md' }, { tool: 'update_ticket', label: 'Aucun ticket nommé « Maquette ».', ok: false }, { tool: 'read_page', label: 'Page lue : Le livre Rust', ok: true, url: 'https://doc.rust-lang.org/book/' }] }] });
   });
   await page.getByRole('navigation', { name: 'Outils' }).getByRole('button', { name: 'Agents', exact: true }).click();
   await page.locator('.agent-history-item > button').first().click();
@@ -244,24 +252,75 @@ test('an agent’s reasoning and actions are shown, and its tools can be switche
   await reasoning.locator('summary').click();
   await expect(reasoning.locator('pre')).toHaveText('Il faut appeler create_project puis create_artifact.');
   const steps = page.getByRole('list', { name: 'Actions de l’agent' }).locator('li');
-  await expect(steps).toHaveText(['Projet créé : Portfolio', 'Artefact créé : fiche.mdOuvrir', 'Aucun ticket nommé « Maquette ».']);
+  // A file made by the agent and a page it read can both be opened from the list.
+  await expect(steps).toHaveText(['Projet créé : Portfolio', 'Artefact créé : fiche.mdOuvrir', 'Aucun ticket nommé « Maquette ».', 'Page lue : Le livre RustOuvrir']);
   await expect(steps.nth(2)).toHaveClass(/is-failed/);
   await expect(steps.nth(1).getByRole('button', { name: 'Afficher fiche.md dans son dossier' })).toBeVisible();
   await expect(page.locator('.agent-markdown strong')).toHaveText('Portfolio');
-  // Local agents act with tools unless switched off; the switches sit under the composer.
-  const options = page.getByRole('group', { name: 'Options de l’agent' });
-  await expect(options.getByRole('button', { name: 'Outils' })).toHaveAttribute('aria-pressed', 'true');
-  await options.getByRole('button', { name: 'Outils' }).click();
-  await options.getByRole('button', { name: 'Réflexion' }).click();
-  await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.name}:${agent.tools}:${agent.thinking}`)).toEqual(['Bonsai:false:true', 'Claude:undefined:false']);
+  // What a message is sent with sits under the field. No switch for the tools: the agent uses them when it needs to.
+  const options = page.getByRole('group', { name: 'Options du message' });
+  await expect(options.getByRole('button', { name: 'Outils' })).toHaveCount(0);
+  await expect(page.locator('.agent-compose-caption')).toHaveCount(0);
+  // The reasoning level is a slider, from none to no limit; it shines more as it rises.
+  const level = options.getByRole('slider', { name: 'Niveau de réflexion' });
+  await expect(level).toHaveAttribute('aria-valuetext', 'Sans réflexion');
+  await expect(level).toHaveAttribute('max', '4');
+  await expect(options.locator('.effort-slider')).toHaveClass(/shine-0/);
+  await level.fill('4');
+  await expect(level).toHaveAttribute('aria-valuetext', 'Réflexion max');
+  await expect(options.locator('.effort-slider')).toHaveClass(/shine-4/);
+  await expect(options.locator('.effort-name')).toHaveText('Max');
+  await level.press('ArrowLeft');
+  await expect(level).toHaveAttribute('aria-valuetext', 'Réflexion poussée');
+  await level.press('ArrowRight');
+  await expect.poll(async () => (await saved(page)).agents.map(agent => `${agent.name}:${agent.tools}:${agent.thinking}:${agent.effort}:${agent.web}`)).toEqual(['Bonsai:undefined:true:max:undefined', 'Claude:undefined:false:undefined:undefined']);
+  // The field has no handle to drag: it grows with the text, then scrolls.
+  const field = page.getByLabel('Message à l’agent');
+  await expect(field).toHaveCSS('resize', 'none');
+  const oneLine = (await field.boundingBox())!.height;
+  await field.fill('une\ndeux\ntrois\nquatre');
+  expect((await field.boundingBox())!.height).toBeGreaterThan(oneLine * 2.5);
+  await field.fill(Array.from({ length: 40 }, (_, index) => `ligne ${index}`).join('\n'));
+  expect((await field.boundingBox())!.height).toBeLessThanOrEqual(222);
+  await field.fill('');
+  expect((await field.boundingBox())!.height).toBeLessThan(oneLine + 2);
+  // Settings: three sections, the same slider, and what depends on the tools.
   await page.getByRole('button', { name: 'Configurer cet agent', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Configurer l’agent' });
-  await expect(dialog.getByRole('switch', { name: 'Peut agir avec des outils' })).not.toBeChecked();
-  await dialog.getByRole('switch', { name: 'Peut agir avec des outils' }).check();
+  await expect(dialog.locator('.agent-section > h3')).toHaveText(['Modèle', 'Réflexion', 'Accès']);
+  await expect(dialog.getByRole('slider', { name: 'Niveau de réflexion' })).toHaveAttribute('aria-valuetext', 'Réflexion max');
+  await expect(dialog.getByRole('switch', { name: 'Peut agir avec des outils' })).toBeChecked();
   await expect(dialog.getByText('Dossiers accessibles', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('switch', { name: 'Modifier les fichiers sans demander' })).not.toBeChecked();
+  // Web search comes with the tools; command lines are off until asked for.
+  await expect(dialog.getByRole('switch', { name: 'Recherche sur internet' })).toBeChecked();
+  await expect(dialog.getByRole('switch', { name: 'Lancer des commandes' })).not.toBeChecked();
+  await dialog.getByRole('switch', { name: 'Lancer des commandes' }).check();
+  await dialog.getByRole('switch', { name: 'Recherche sur internet' }).uncheck();
+  await dialog.getByRole('slider', { name: 'Niveau de réflexion' }).fill('1');
   await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).click();
-  await expect.poll(async () => (await saved(page)).agents[0].tools).toBe(true);
+  await expect.poll(async () => { const agent = (await saved(page)).agents[0]; return `${agent.tools}:${agent.commands}:${agent.effort}:${agent.web}`; }).toBe('undefined:true:low:false');
+  await expect(level).toHaveAttribute('aria-valuetext', 'Réflexion rapide');
+  // Without tools, what depends on them leaves the settings.
+  await page.getByRole('button', { name: 'Configurer cet agent', exact: true }).click();
+  await dialog.getByRole('switch', { name: 'Peut agir avec des outils' }).uncheck();
+  await expect(dialog.getByRole('switch', { name: 'Recherche sur internet' })).toHaveCount(0);
+  await expect(dialog.getByText('Dossiers accessibles', { exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Annuler', exact: true }).click();
+  // The agent is picked under the field too. Claude's API has no reasoning level to set here.
+  const agents = options.getByRole('combobox', { name: 'Agent', exact: true });
+  await agents.click();
+  await expect(page.getByRole('option')).toHaveText(['Bonsai', 'Claude', 'Ajouter un agent']);
+  await page.getByRole('option', { name: 'Claude' }).click();
+  await expect(page.locator('.agent-chat-head')).toContainText('Claude');
+  await expect(options.getByRole('slider', { name: 'Niveau de réflexion' })).toHaveCount(0);
+  await agents.click();
+  await page.getByRole('option', { name: 'Bonsai' }).click();
+  await expect(page.locator('.agent-chat-head')).toContainText('Bonsai');
+  // The page is the conversation: no heading, tabs or shortcuts above it, and it fills the content area.
+  await expect(page.locator('.agents-page .page-head, .agent-tabs, .agent-web-shortcuts')).toHaveCount(0);
+  const studio = (await page.locator('.agent-studio').boundingBox())!, viewport = page.viewportSize()!;
+  expect([Math.round(studio.y), Math.round(studio.height)]).toEqual([0, viewport.height]);
   // The quick chat can take most of the window, and remembers it.
   await page.keyboard.press('Control+j');
   const panel = page.getByRole('dialog', { name: 'Chat rapide' });
@@ -277,4 +336,131 @@ test('an agent’s reasoning and actions are shown, and its tools can be switche
   await panel.getByRole('button', { name: 'Réduire le chat' }).click();
   await expect(panel).not.toHaveClass(/is-large/);
   expect(errors).toEqual([]);
+});
+
+test('"@" names an item of the workspace and "/" picks a tool, from the message field', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await open(page, data => {
+    data.agents.push({ id: 'agent-l', name: 'Bonsai', provider: 'local', endpoint: 'http://127.0.0.1', model: 'Ternary-Bonsai-2-9B-Q2_0.gguf', system: '', color: '#ffffff', connection: 'api', thinking: false, folders: [], autoWrite: false });
+    data.projects.push({ id: 'p1', name: 'Mini shell', description: 'Un shell en C', color: '#013AFB', icon: 'terminal', iconMode: 'auto', status: 'active', due: '', tags: [], repo: '', folder: '', createdAt: now() });
+    data.tickets.push({ ...ticket('Écrire le parser'), projectId: 'p1' }, ticket('Gérer les pipes'));
+    data.notes.push({ id: 'n1', title: 'Git', body: '<p>git status</p>', format: 'html', pinned: false, updatedAt: now(), tags: [] });
+  });
+  await page.getByRole('navigation', { name: 'Outils' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  const field = page.getByLabel('Message à l’agent'), chips = page.locator('.agent-chip');
+  await expect(field).toHaveAttribute('placeholder', 'Écris à Bonsai… @ pour citer, / pour un outil');
+  // "@" opens the list of what can be shared: the workspace (shown whole when it is small), then the views of all of it.
+  await field.pressSequentially('regarde @');
+  const menu = page.getByRole('listbox', { name: 'Éléments à citer' });
+  await expect(menu.getByRole('option')).toHaveCount(14);
+  await expect(menu.getByRole('option').filter({ hasText: 'Lien ·' })).toHaveCount(4);
+  await expect(menu.getByRole('option').filter({ hasText: 'Espace ·' })).toHaveText([/^Tous mes tickets/, /^Mon agenda/, /^Toutes mes notes/, /^Tous mes projets/, /^Ma scolarité/, /^Mes rappels/]);
+  await expect(menu.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  await field.pressSequentially('par');
+  await expect(menu.getByRole('option')).toHaveText([/^Écrire le parserTicket · À faire · Mini shell$/]);
+  // Enter picks the item instead of sending the message.
+  await field.press('Enter');
+  await expect(field).toHaveValue('regarde @Écrire le parser ');
+  await expect(menu).toHaveCount(0);
+  await expect(chips).toHaveText(['Écrire le parser']);
+  expect((await saved(page)).conversations).toEqual([]);
+  // Arrow keys move in the list; a click picks too and leaves the cursor in the field.
+  await field.pressSequentially('et @');
+  await field.press('ArrowDown');
+  await expect(menu.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
+  await field.pressSequentially('mini');
+  await menu.getByRole('option', { name: /Mini shell/ }).click();
+  await expect(field).toHaveValue('regarde @Écrire le parser et @Mini shell ');
+  await expect(field).toBeFocused();
+  // Escape closes the list and nothing else; a name typed in full counts like a picked one.
+  await field.pressSequentially('@gi');
+  await expect(menu).toBeVisible();
+  await field.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('.agent-studio')).toBeVisible();
+  await field.pressSequentially('t ');
+  await expect(chips).toHaveText(['Écrire le parser', 'Mini shell', 'Git']);
+  // Sent: the message keeps what was typed, followed by the content of each named item (the web preview cannot reach a model).
+  await field.press('Enter');
+  await expect(page.locator('.agent-transcript .agent-error')).toBeVisible();
+  await expect.poll(async () => (await saved(page)).conversations.length).toBe(1);
+  const stored = (await saved(page)).conversations[0].messages[0].content;
+  expect(stored.startsWith('regarde @Écrire le parser et @Mini shell @git\n\n--- Contexte EpiDesk partagé ---\nTicket : Écrire le parser [À faire] · priorité normale · projet Mini shell')).toBe(true);
+  expect(stored).toContain('\n\nProjet : Mini shell\nUn shell en C\nTickets :\n- [À faire] Écrire le parser');
+  expect(stored).toContain('\n\nNote : Git\ngit status');
+  await expect(page.locator('.agent-shared-context summary')).toHaveText('Contexte partagé');
+  await expect(page.locator('.agent-message-text')).toHaveText('regarde @Écrire le parser et @Mini shell @git');
+  await expect(chips).toHaveCount(0);
+  // "/" as the first thing of a message lists the agent's tools; Tab picks one, shown as what the agent will start with.
+  await field.pressSequentially('/');
+  const tools = page.getByRole('listbox', { name: 'Outils à utiliser' });
+  await expect(tools.getByRole('option')).toHaveCount(35);
+  await field.pressSequentially('web');
+  // A tool is found by its name first, then by what it does.
+  await expect(tools.getByRole('option')).toHaveText([/^\/web_searchCherche sur internet$/, /^\/open_link/, /^\/read_page/]);
+  await field.press('Backspace'); await field.press('Backspace'); await field.press('Backspace');
+  await field.pressSequentially('calcul');
+  await expect(tools.getByRole('option')).toHaveText([/^\/calculate/]);
+  for (let index = 0; index < 6; index++) await field.press('Backspace');
+  await field.pressSequentially('web');
+  await field.press('Tab');
+  await expect(field).toHaveValue('/web_search ');
+  await expect(page.locator('.agent-chip.is-tool')).toHaveText('web_search');
+  await field.pressSequentially('rust @mini');
+  await field.press('Enter');
+  await expect(chips).toHaveText(['web_search', 'Mini shell']);
+  // "/" works in the middle of a message too, wherever it starts a word; the tool is taken out of what the agent reads.
+  await field.fill('');
+  await field.pressSequentially('regarde aussi sur internet /');
+  await expect(tools.getByRole('option')).toHaveCount(35);
+  await field.pressSequentially('wik');
+  await expect(tools.getByRole('option')).toHaveText([/^\/wikipedia/]);
+  await field.press('Enter');
+  await expect(field).toHaveValue('regarde aussi sur internet /wikipedia ');
+  await expect(chips).toHaveText(['wikipedia']);
+  // A view of the whole workspace is shared like an item.
+  await field.pressSequentially('et @agen');
+  await expect(menu.getByRole('option')).toHaveText([/^Mon agendaEspace · les 60 prochains jours$/]);
+  await field.press('Enter');
+  await expect(chips).toHaveText(['wikipedia', 'Mon agenda']);
+  await field.press('Enter');
+  await expect.poll(async () => (await saved(page)).conversations[0].messages.length).toBe(2);
+  expect((await saved(page)).conversations[0].messages[1].content).toBe('regarde aussi sur internet /wikipedia et @Mon agenda\n\n--- Contexte EpiDesk partagé ---\nAgenda des 60 prochains jours : aucun événement prévu.');
+  // A path or a tool the agent does not have stays plain text.
+  await field.fill('ouvre src/');
+  await expect(tools).toHaveCount(0);
+  await field.fill('/run_command ls');
+  await expect(chips).toHaveCount(0);
+  // The quick chat has the same field.
+  await field.fill('');
+  await page.keyboard.press('Control+j');
+  const panel = page.getByRole('dialog', { name: 'Chat rapide' });
+  await panel.getByLabel('Message à l’agent').pressSequentially('@pip');
+  await expect(panel.getByRole('listbox', { name: 'Éléments à citer' }).getByRole('option')).toHaveText([/^Gérer les pipes/]);
+  // Escape closes the list first, the panel only afterwards.
+  await page.keyboard.press('Escape');
+  await expect(panel.getByRole('listbox')).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// The margins of the content area change with the density setting and the window size, and pages are capped at 1500 px:
+// the Agents page ignores all of that.
+for (const [density, width] of [['compact', 1100], ['normal', 1400], ['comfortable', 1720], ['comfortable', 2400]] as const) test(`the Agents page fills the whole content area (${density} density, ${width} px wide)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await open(page, data => {
+    data.settings.density = density;
+    data.agents.push({ id: 'agent-l', name: 'Bonsai', provider: 'local', endpoint: 'http://127.0.0.1', model: 'Ternary-Bonsai-2-9B-Q2_0.gguf', system: '', color: '#ffffff', connection: 'api', thinking: false, folders: [], autoWrite: false });
+  });
+  await page.getByRole('navigation', { name: 'Outils' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await expect(page.locator('.agent-studio')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-density', density);
+  // Edge to edge, once the page has slid in and the sidebar has its width: no gap after the sidebar, none at the top, the right or the bottom.
+  await expect.poll(async () => { const side = (await page.locator('.sidebar').boundingBox())!, studio = (await page.locator('.agent-studio').boundingBox())!; return [Math.round(studio.x - side.x - side.width), Math.round(studio.y), Math.round(studio.x + studio.width), Math.round(studio.y + studio.height)]; }).toEqual([0, 0, width, 900]);
+  // Another page keeps its margins.
+  await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Agenda', exact: true }).click();
+  await expect(page.locator('.main-content.page-agenda')).toBeVisible();
+  expect(parseFloat(await page.locator('.main-content').evaluate(node => getComputedStyle(node).paddingLeft))).toBeGreaterThan(10);
 });

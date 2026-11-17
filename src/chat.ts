@@ -3,20 +3,23 @@
 // With tools, one answer is a loop: the model asks for actions, they are run, their results go back to the model,
 // until it answers in plain text.
 import { useSyncExternalStore } from 'react';
-import { agentArtifactsDir, cancelChat, errorText, native, streamChat } from './bridge';
+import { runAgentAction } from './agent-actions';
+import { agentArtifactsDir, agentRun, agentRunStop, cancelChat, errorText, native, openLink, streamChat } from './bridge';
 import type { WireMessage } from './bridge';
 import { systemWithContext } from './chat-context';
-import { now, ticketStatusLabel, uid } from './model';
-import type { Agent, Conversation, Step, Workspace } from './model';
+import { forcedTool, mentionContext } from './mentions';
+import type { Mention } from './mentions';
+import { now, uid } from './model';
+import type { Agent, Conversation, Permission, Step, Workspace } from './model';
 import { cleanNoteHtml } from './rich-note';
-import { fileRoots, runTool, saveAwaited, toolDefinitions, toolsPrompt, toolStatus, usesTools } from './tools';
+import { effortOf, fileRoots, modeOf, normalUrl, realWeb, runningStatus, runTool, saveAwaited, toolDefinitions, toolGroups, toolsPrompt, toolStatus, urlsIn, usesTools, withPermission } from './tools';
 import type { AwaitedFile, ToolContext } from './tools';
 
 export const contextMarker = '\n\n--- Contexte EpiDesk partagé ---\n';
 /** A question put to the user in the middle of an answer (before a file is changed). */
-export type Confirmation = { title: string; detail: string; preview: string; answer: (allowed: boolean) => void };
+export type Confirmation = { title: string; detail: string; preview: string; permission?: Permission; answer: (allowed: boolean, always?: boolean) => void };
 export type RunningChat = { conversationId: string; request: string; text: string; status: string; thinking: string; steps: Step[]; confirm?: Confirmation; stopped: boolean };
-const MAX_ROUNDS = 8;
+const MAX_ROUNDS = 10;
 const running = new Map<string, RunningChat>(); // one request at a time per agent
 const failures = new Map<string, string>(); // last error per conversation
 const listeners = new Set<() => void>();
@@ -26,14 +29,16 @@ const emitSoon = () => { if (frame) return; frame = requestAnimationFrame(() => 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 /** Re-renders the caller whenever a request starts, writes or ends. */
 export function useChats() { useSyncExternalStore(subscribe, () => version); return { running, failures }; }
-export function stopChat(agentId: string) { const current = running.get(agentId); if (!current) return; current.stopped = true; current.confirm?.answer(false); void cancelChat(current.request); }
+/** The request an agent is answering, if any (read by the tests of the answer loop). */
+export const chatState = (agentId: string) => running.get(agentId);
+export function stopChat(agentId: string) { const current = running.get(agentId); if (!current) return; current.stopped = true; current.confirm?.answer(false); void cancelChat(current.request); void agentRunStop(current.request); }
 export function clearChatError(conversationId: string) { if (failures.delete(conversationId)) emit(); }
 
-export function projectContext(data: Workspace, projectId: string) {
-  const project = data.projects.find(item => item.id === projectId);
-  if (!project) return '';
-  const tickets = data.tickets.filter(ticket => ticket.projectId === project.id);
-  return `${contextMarker}Projet : ${project.name}\n${project.description}${tickets.length ? '\nTickets :\n' + tickets.slice(0, 20).map(ticket => `- [${ticketStatusLabel(ticket.status, data)}] ${ticket.title}${ticket.description ? ': ' + ticket.description.slice(0, 400) : ''}`).join('\n') : ''}`;
+/** What is shared with a message: the project joined under the field and the items named with "@", each one once. */
+export function sharedContext(data: Workspace, projectId: string, mentions: Mention[] = []) {
+  const joined = projectId && data.projects.some(item => item.id === projectId) && !mentions.some(item => item.kind === 'project' && item.id === projectId) ? [{ kind: 'project' as const, id: projectId }] : [];
+  const text = mentionContext(data, [...joined, ...mentions]);
+  return text ? `${contextMarker}${text}` : '';
 }
 /** What the model is told about earlier turns. With `replay`, the actions of the latest answers come back as the tool calls
  *  they were, with their results: a sentence saying "done" would teach the model to write that sentence instead of acting. */
@@ -51,9 +56,32 @@ export function wireHistory(messages: Conversation['messages'], replay = false):
 }
 
 type Update = (change: (prev: Workspace) => Workspace) => void;
-type Notify = (message: string, error?: boolean) => void;
+type Notify = (message: string, error?: boolean, action?: { label: string; run: () => void }) => void;
+/** Addresses an agent may reach without asking: those the user wrote, those of the workspace, and those earlier searches and pages gave. */
+export function knownAddresses(data: Workspace, messages: Conversation['messages']): Set<string> {
+  const known = new Set<string>(), add = (value: string) => { const key = normalUrl(value); if (key) known.add(key); };
+  for (const link of data.resources) add(link.url);
+  for (const project of data.projects) add(project.repo);
+  add(data.profile.github); add(data.profile.website);
+  for (const message of messages) {
+    if (message.role === 'user') urlsIn(message.content).forEach(add);
+    for (const step of message.steps ?? []) { if (step.url) add(step.url); if (['web_search', 'wikipedia', 'read_page'].includes(step.tool)) urlsIn(step.result ?? '').forEach(add); }
+  }
+  return known;
+}
+/** The tool results of the answer in progress take a bounded room (the local model reads 16 000 tokens in all): beyond it, the oldest long ones are cut. */
+export function boundResults(wire: WireMessage[], from: number, room = 18_000) {
+  let total = 0;
+  for (let index = wire.length - 1; index >= from; index--) {
+    const message = wire[index];
+    if (message.role !== 'tool') continue;
+    total += message.content.length;
+    if (total > room && message.content.length > 500) wire[index] = { ...message, content: `${message.content.slice(0, 300)}… (résultat raccourci pour gagner de la place)` };
+  }
+}
 let artifactsFolder: Promise<string> | undefined;
-const artifacts = () => artifactsFolder ??= native ? agentArtifactsDir().catch(() => '') : Promise.resolve('');
+/** The folder where agents keep the documents they write (empty in the web preview). Asked once. */
+export const artifactsDir = () => artifactsFolder ??= native ? agentArtifactsDir().catch(() => '') : Promise.resolve('');
 
 /** Starts a request and returns the conversation it belongs to (null when nothing was sent). The answer arrives in the background. */
 export function sendChatMessage({ agent, conversation, text, context = '', retry = false, data, current, update, toast }: { agent: Agent; conversation?: Conversation; text: string; context?: string; retry?: boolean; data: Workspace; current?: () => Workspace; update: Update; toast: Notify }): string | null {
@@ -71,26 +99,35 @@ export function sendChatMessage({ agent, conversation, text, context = '', retry
   void (async () => {
     let failure = '';
     try {
-      const withTools = usesTools(agent), roots = withTools ? fileRoots(latest(), agent, await artifacts()) : [];
-      const tools = withTools ? toolDefinitions(latest(), roots.length > 0) : undefined;
+      // The mode decides what is offered: reading tools in Chat, plus the checklist in Plan, everything in Code and in Yolo.
+      const withTools = usesTools(agent), mode = modeOf(agent), roots = withTools ? fileRoots(latest(), agent, await artifactsDir()) : [], groups = toolGroups(agent);
+      const tools = withTools ? toolDefinitions(latest(), roots.length > 0, groups, mode) : undefined, level = effortOf(agent);
       // The workspace summary and the tool rules travel with the instructions of each request; they are never stored in the conversation.
-      const informed = { ...agent, system: systemWithContext(agent, latest(), new Date(), withTools ? toolsPrompt(roots) : '') };
-      const wire = wireHistory(messages, withTools);
-      const confirm = (question: { title: string; detail: string; preview: string }) => new Promise<boolean>(resolve => {
+      const informed: Agent = { ...agent, system: systemWithContext(agent, latest(), new Date(), withTools ? toolsPrompt(roots, groups, mode) : '', mode !== 'chat'), effort: level === 'auto' ? undefined : level };
+      const wire = wireHistory(messages, withTools), turn = wire.length;
+      // "/tool" as the first thing of the message: the first request offers that tool alone and requires a call. The model
+      // reads the request without the prefix; the conversation keeps what was typed.
+      const typed = messages.at(-1)?.role === 'user' ? messages.at(-1)!.content.split(contextMarker)[0] : '';
+      const forced = tools ? forcedTool(typed, tools.map(item => item.function.name)) : null;
+      if (forced) { const last = wire[wire.length - 1]; wire[wire.length - 1] = { ...last, content: `${forced.rest || `Utilise l’outil ${forced.tool}.`}${last.content.slice(typed.length)}` }; }
+      const confirm = (question: { title: string; detail: string; preview: string; permission?: Permission }) => new Promise<boolean>(resolve => {
         if (state.stopped) { resolve(false); return; }
-        state.confirm = { ...question, answer: allowed => { state.confirm = undefined; emit(); resolve(allowed); } };
+        // « Always »: the permission is kept with the agent, and the same kind of action is not asked again, starting with this answer.
+        state.confirm = { ...question, answer: (allowed, always) => { state.confirm = undefined; if (allowed && always && question.permission) { const what = question.permission; update(prev => ({ ...prev, agents: prev.agents.map(item => item.id === agent.id ? withPermission(item, what, true) : item) })); } emit(); resolve(allowed); } };
         emit();
       });
-      const context: ToolContext = { current: latest, update, agent, roots, confirm, sanitize: cleanNoteHtml };
+      const context: ToolContext = { current: latest, update, get agent() { return latest().agents.find(item => item.id === agent.id) ?? agent; }, roots, confirm, sanitize: cleanNoteHtml, web: groups.web ? realWeb : undefined, known: knownAddresses(latest(), messages), browse: openLink,
+        run: groups.commands ? (root, relative, command) => agentRun(root, relative, command, request) : undefined, app: runAgentAction, undo: (text, restore) => toast(text, false, { label: 'Annuler', run: restore }) };
       // A file announced by a tool call: the next answer is its content, asked without tools so that it can only be written.
       let awaited: AwaitedFile | undefined, ask = '';
       for (let round = 0; (round < MAX_ROUNDS || awaited) && !state.stopped; round++) {
         if (awaited) { state.status = `Rédige ${awaited.relative}…`; emit(); }
+        boundResults(wire, turn);
         const outcome = await streamChat(informed, wire, request, event => {
           if (running.get(agent.id) !== state) return;
           if (event.type === 'delta') { state.text += event.text; state.status = ''; } else if (event.type === 'thinking') state.thinking = (state.thinking + event.text).slice(-20_000); else state.status = event.type === 'tool' ? toolStatus(event.name, event.size) : event.text;
           emitSoon();
-        }, awaited ? undefined : tools);
+        }, awaited ? undefined : round === 0 && forced ? tools!.filter(item => item.function.name === forced.tool) : tools, !awaited && round === 0 && forced ? 'required' : undefined);
         if (awaited) {
           const saved = outcome.cancelled ? { step: { tool: awaited.tool, label: `Arrêté : « ${awaited.shown} » n’a pas été enregistré.`, ok: false } } : await saveAwaited(awaited, outcome.text, context);
           state.steps = [...state.steps, saved.step].slice(-80); emit();
@@ -100,7 +137,7 @@ export function sendChatMessage({ agent, conversation, text, context = '', retry
         const calls = outcome.tool_calls.slice(0, 12);
         wire.push({ role: 'assistant', content: outcome.text, tool_calls: calls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments } })) });
         for (const call of calls) {
-          state.status = 'Action en cours…'; emit();
+          state.status = runningStatus(call.name); emit();
           const done: { result: string; step: Step; awaiting?: AwaitedFile } = state.stopped ? { result: 'Interrompu par l’utilisateur.', step: { tool: call.name, label: 'Interrompu', ok: false } } : await runTool(call, context);
           // One file at a time: its content is the whole next answer.
           if (done.awaiting && awaited) { wire.push({ role: 'tool', tool_call_id: call.id, content: `Un fichier à la fois : écris d’abord « ${awaited.shown} ». Tu pourras créer celui-ci ensuite.` }); continue; }

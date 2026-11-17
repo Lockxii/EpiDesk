@@ -89,22 +89,41 @@ fn body(agent: &Agent, messages: Vec<Message>, local_model: bool, tools: Option<
     input.extend(messages);
     let mut value = json!({"model":agent.model,"messages":input,"stream":true});
     if let Some(tools) = tools.filter(|tools| tools.as_array().is_some_and(|list| !list.is_empty())) { value["tools"] = tools.clone(); }
+    let level = effort(agent);
     if local_model {
         // Recommended sampling of the Bonsai / Qwen family, with or without the reasoning phase.
-        let family = agent.model.to_lowercase();
+        let (family, thinking) = (agent.model.to_lowercase(), level != "off");
         let extra = if family.contains("bonsai") || family.contains("qwen") {
-            if agent.thinking { json!({"temperature":1.0,"top_p":0.95,"top_k":20,"min_p":0.0,"presence_penalty":1.0,"max_tokens":12288}) }
+            if thinking { json!({"temperature":1.0,"top_p":0.95,"top_k":20,"min_p":0.0,"presence_penalty":1.0,"max_tokens":12288}) }
             else { json!({"temperature":0.7,"top_p":0.8,"top_k":20,"min_p":0.0,"presence_penalty":1.5,"max_tokens":8192}) }
-        } else { json!({"max_tokens": if agent.thinking { 12288 } else { 4096 }}) };
+        } else { json!({"max_tokens": if thinking { 12288 } else { 4096 }}) };
         if let (Some(target), Some(source)) = (value.as_object_mut(), extra.as_object()) { for (key, item) in source { target.insert(key.clone(), item.clone()); } }
-        value["chat_template_kwargs"] = json!({"enable_thinking": agent.thinking});
+        value["chat_template_kwargs"] = json!({"enable_thinking": thinking});
+        // llama-server ends the reasoning once this many tokens are spent, then the answer follows. "max" has no limit.
+        if let Some(budget) = thinking_budget(level) { value["thinking_budget_tokens"] = json!(budget); }
+    } else if matches!(level, "low" | "medium" | "high" | "max") && agent.effort.is_some() {
+        // OpenAI-compatible servers: only when a level was chosen; left out, the provider keeps its own default.
+        value["reasoning_effort"] = json!(if level == "max" { "high" } else { level });
     }
     ("chat/completions", value)
+}
+/// The reasoning level of a request. Agents saved before levels existed only say whether they reason at all.
+pub fn effort(agent: &Agent) -> &str {
+    match agent.effort.as_deref() { Some(level @ ("off" | "low" | "medium" | "high" | "max")) => level, _ => if agent.thinking { "high" } else { "off" } }
+}
+/// Tokens the local model may spend reasoning (measured on Bonsai: about three characters of reasoning per token).
+pub fn thinking_budget(level: &str) -> Option<u32> {
+    match level { "low" => Some(300), "medium" => Some(1200), "high" => Some(3500), _ => None }
 }
 
 type Emit<'a> = &'a (dyn Fn(ChatEvent) + Send + Sync);
 
 const CUT_DOCUMENT: &str = "Le document était trop long : sa rédaction a été coupée avant la fin. Demande-le plus court, ou en plusieurs parties.";
+const TOO_LONG: &str = "La conversation est devenue trop longue pour ce modèle. Ouvre une nouvelle discussion.";
+/// What a failed request means for the user, from the server's own explanation when it gives one.
+pub fn failure(status: u16, detail: &str) -> String {
+    if detail.contains("Failed to parse tool call") { CUT_DOCUMENT.into() } else if detail.contains("context size") || detail.contains("context length") || detail.contains("context_length") { TOO_LONG.into() } else { http_error(status) }
+}
 /// Sends the prepared request and forwards the answer as it arrives. Stopping keeps the text already received.
 async fn run(builder: reqwest::RequestBuilder, payload: &Value, anthropic: bool, emit: Emit<'_>, cancel: &Notify) -> Result<ChatOutcome, String> {
     let stopped = |text: String| Ok(ChatOutcome { text, cancelled: true, tool_calls: Vec::new() });
@@ -117,7 +136,7 @@ async fn run(builder: reqwest::RequestBuilder, payload: &Value, anthropic: bool,
         let status = response.status().as_u16();
         // llama-server answers 500 when a tool call was cut before its end: the document being written reached the length limit.
         let detail = response.text().await.unwrap_or_default();
-        return Err(if detail.contains("Failed to parse tool call") { CUT_DOCUMENT.into() } else { http_error(status) });
+        return Err(failure(status, &detail));
     }
     let streamed = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("text/event-stream"));
     let (mut buffer, mut answer, mut finished) = (Vec::<u8>::new(), String::new(), false);
@@ -146,7 +165,7 @@ async fn run(builder: reqwest::RequestBuilder, payload: &Value, anthropic: bool,
                         if let Some(arguments) = arguments { let before = call.arguments.len(); call.arguments.push_str(&arguments); if call.arguments.len() / 300 != before / 300 { emit(ChatEvent::Tool { name: call.name.clone(), size: call.arguments.len() }); } }
                         if call.arguments.len() > MAX_ANSWER { return Err("Réponse trop volumineuse".into()); }
                     }
-                    Piece::Error(message) => return Err(if message.contains("Failed to parse tool call") { CUT_DOCUMENT.into() } else { message }),
+                    Piece::Error(message) => return Err(if message.contains("Failed to parse tool call") || message.contains("context size") { failure(500, &message) } else { message }),
                     Piece::Done => finished = true,
                     Piece::Nothing => (),
                 }
@@ -166,13 +185,20 @@ async fn run(builder: reqwest::RequestBuilder, payload: &Value, anthropic: bool,
     Ok(ChatOutcome { text: answer, cancelled: false, tool_calls })
 }
 
-pub async fn stream(app: &tauri::AppHandle, agent: &Agent, messages: Vec<Message>, tools: Option<&Value>, emit: Emit<'_>, cancel: &Notify) -> Result<ChatOutcome, String> {
+/// The model must answer with a tool call: used when the user asked for a tool, which is then the only one offered.
+/// llama-server takes "required" but not the name of one function, hence the single-tool list.
+pub fn require_tool(payload: &mut Value) {
+    if payload.get("tools").and_then(Value::as_array).is_some_and(|list| !list.is_empty()) { payload["tool_choice"] = json!("required"); }
+}
+
+pub async fn stream(app: &tauri::AppHandle, agent: &Agent, messages: Vec<Message>, tools: Option<&Value>, required: bool, emit: Emit<'_>, cancel: &Notify) -> Result<ChatOutcome, String> {
     check_conversation(agent, &messages)?;
     if tools.is_some_and(|tools| tools.to_string().len() > MAX_TOOLS) { return Err("Liste d’outils trop volumineuse".into()); }
     let local_model = agent.provider == "local";
     if agent.model.trim().is_empty() { return Err(if local_model { "Choisis un modèle local dans la configuration de l’agent".into() } else { "Choisis un modèle dans la configuration".into() }); }
     let http = stream_client()?;
-    let (suffix, payload) = body(agent, messages, local_model, tools);
+    let (suffix, mut payload) = body(agent, messages, local_model, tools);
+    if required { require_tool(&mut payload); }
     if !local_model { return run(request(&http, agent, reqwest::Method::POST, suffix).await?, &payload, agent.provider == "anthropic", emit, cancel).await; }
     // Local model: start (or reuse) llama-server first; the server stays loaded while a request is running.
     let port = tokio::select! { port = local::ensure_server(app, agent.model.trim(), emit) => port?, _ = cancel.notified() => return Ok(ChatOutcome { text: String::new(), cancelled: true, tool_calls: Vec::new() }) };
@@ -181,12 +207,12 @@ pub async fn stream(app: &tauri::AppHandle, agent: &Agent, messages: Vec<Message
 }
 
 #[tauri::command]
-pub async fn agent_chat_stream(app: tauri::AppHandle, requests: tauri::State<'_, Requests>, agent: Agent, messages: Vec<Message>, request: String, tools: Option<Value>, on_event: Channel<ChatEvent>) -> Result<ChatOutcome, String> {
+pub async fn agent_chat_stream(app: tauri::AppHandle, requests: tauri::State<'_, Requests>, agent: Agent, messages: Vec<Message>, request: String, tools: Option<Value>, tool_choice: Option<String>, on_event: Channel<ChatEvent>) -> Result<ChatOutcome, String> {
     if request.is_empty() || request.len() > 100 { return Err("Requête invalide".into()); }
     let cancel = Arc::new(Notify::new());
     requests.0.lock().map_err(|_| "Requêtes indisponibles")?.insert(request.clone(), cancel.clone());
     let emit = move |event: ChatEvent| { let _ = on_event.send(event); };
-    let result = stream(&app, &agent, messages, tools.as_ref(), &emit, &cancel).await;
+    let result = stream(&app, &agent, messages, tools.as_ref(), tool_choice.as_deref() == Some("required"), &emit, &cancel).await;
     if let Ok(mut running) = requests.0.lock() { running.remove(&request); }
     result
 }
@@ -213,6 +239,23 @@ mod tests {
         assert_eq!(parse_line(r#"data: {"type":"message_stop"}"#, true), Piece::Done);
         assert_eq!(parse_line("data: {not json", false), Piece::Nothing);
     }
+    #[test] fn a_tool_can_be_required_only_when_tools_are_offered() {
+        let agent = Agent { id: "a".into(), provider: "local".into(), endpoint: "http://127.0.0.1".into(), model: "Ternary-Bonsai-2-9B-Q2_0.gguf".into(), system: String::new(), thinking: false, effort: None };
+        let tools = json!([{"type":"function","function":{"name":"get_time","parameters":{"type":"object"}}}]);
+        let mut with = body(&agent, vec![], true, Some(&tools)).1;
+        require_tool(&mut with);
+        assert_eq!(with["tool_choice"], "required");
+        assert_eq!(with["tools"].as_array().unwrap().len(), 1);
+        let mut without = body(&agent, vec![], true, None).1;
+        require_tool(&mut without);
+        assert!(without.get("tool_choice").is_none());
+    }
+    #[test] fn explains_a_refused_request() {
+        assert_eq!(failure(500, r#"{"error":{"message":"Failed to parse tool call arguments"}}"#), CUT_DOCUMENT);
+        assert_eq!(failure(400, r#"{"error":{"code":400,"message":"the request exceeds the available context size, try increasing it","type":"exceed_context_size_error"}}"#), TOO_LONG);
+        assert_eq!(failure(400, r#"{"error":{"message":"This model's maximum context length is 8192 tokens"}}"#), TOO_LONG);
+        assert_eq!(failure(401, ""), http_error(401));
+    }
     #[test] fn reads_tool_call_fragments() {
         assert_eq!(parse_line(r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"abc","type":"function","function":{"name":"create_project","arguments":"{"}}]}}]}"#, false),
             Piece::Tool { index: 0, id: Some("abc".into()), name: Some("create_project".into()), arguments: Some("{".into()) });
@@ -222,7 +265,7 @@ mod tests {
         assert_eq!(complete_tool_calls(&complete), vec![ToolCall { id: "x".into(), name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() }]);
     }
     #[test] fn local_models_get_their_sampling_tools_and_no_empty_system_message() {
-        let mut agent = Agent { id: "a".into(), provider: "local".into(), endpoint: "http://127.0.0.1".into(), model: "Ternary-Bonsai-2-9B-Q2_0.gguf".into(), system: " ".into(), thinking: false };
+        let mut agent = Agent { id: "a".into(), provider: "local".into(), endpoint: "http://127.0.0.1".into(), model: "Ternary-Bonsai-2-9B-Q2_0.gguf".into(), system: " ".into(), thinking: false, effort: None };
         let tools = json!([{"type":"function","function":{"name":"create_project","parameters":{"type":"object"}}}]);
         let history = vec![Message::text("user", "Salut".into()), Message { role: "assistant".into(), content: String::new(), tool_calls: Some(json!([{"id":"c1","type":"function","function":{"name":"create_project","arguments":"{}"}}])), tool_call_id: None }, Message { role: "tool".into(), content: "ok".into(), tool_calls: None, tool_call_id: Some("c1".into()) }];
         let (suffix, value) = body(&agent, history, true, Some(&tools));
@@ -235,8 +278,27 @@ mod tests {
         assert_eq!(value["chat_template_kwargs"]["enable_thinking"], false);
         assert_eq!(value["presence_penalty"], 1.5);
         assert!(body(&agent, vec![], true, Some(&json!([]))).1.get("tools").is_none());
+        assert!(value.get("thinking_budget_tokens").is_none() && value.get("reasoning_effort").is_none());
+        // An agent saved before levels existed reasons at the "high" level when its switch is on.
         agent.thinking = true;
-        assert_eq!(body(&agent, vec![], true, None).1["temperature"], 1.0);
+        let old = body(&agent, vec![], true, None).1;
+        assert_eq!(old["temperature"], 1.0); assert_eq!(old["chat_template_kwargs"]["enable_thinking"], true); assert_eq!(old["thinking_budget_tokens"], 3500);
+        for (level, budget) in [("low", Some(300)), ("medium", Some(1200)), ("high", Some(3500)), ("max", None)] {
+            agent.effort = Some(level.into());
+            let value = body(&agent, vec![], true, None).1;
+            assert_eq!(value["chat_template_kwargs"]["enable_thinking"], true, "{level}");
+            assert_eq!(value.get("thinking_budget_tokens").and_then(Value::as_u64), budget, "{level}");
+        }
+        // The chosen level wins over the old switch.
+        agent.effort = Some("off".into());
+        assert_eq!(body(&agent, vec![], true, None).1["chat_template_kwargs"]["enable_thinking"], false);
+        // Online servers get a level only when one was chosen, and never the local model's settings.
+        agent.provider = "openai".into(); agent.effort = None;
+        let online = body(&agent, vec![], false, None).1;
+        assert!(online.get("reasoning_effort").is_none() && online.get("chat_template_kwargs").is_none());
+        for (level, sent) in [("low", "low"), ("high", "high"), ("max", "high")] { agent.effort = Some(level.into()); assert_eq!(body(&agent, vec![], false, None).1["reasoning_effort"], sent); }
+        agent.effort = Some("off".into());
+        assert!(body(&agent, vec![], false, None).1.get("reasoning_effort").is_none());
         agent.provider = "anthropic".into();
         assert_eq!(body(&agent, vec![], false, None).0, "messages");
     }
@@ -255,7 +317,7 @@ mod tests {
         address
     }
     async fn send(address: &str, emit: Emit<'_>, cancel: &Notify) -> Result<ChatOutcome, String> {
-        let agent = Agent { id: "test".into(), provider: "compatible".into(), endpoint: address.into(), model: "test".into(), system: String::new(), thinking: false };
+        let agent = Agent { id: "test".into(), provider: "compatible".into(), endpoint: address.into(), model: "test".into(), system: String::new(), thinking: false, effort: None };
         let (suffix, payload) = body(&agent, vec![Message::text("user", "Salut".into())], false, None);
         run(request(&stream_client()?, &agent, reqwest::Method::POST, suffix).await?, &payload, false, emit, cancel).await
     }

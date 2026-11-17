@@ -78,6 +78,22 @@ describe('workspace context given to an agent', () => {
     expect(new TextEncoder().encode(wordy).length).toBeLessThanOrEqual(20_000);
     expect(systemWithContext({ ...agent('local'), system: 'é'.repeat(9300) }, data, now)).toBe('é'.repeat(9300));
   });
+  it('lists the reminders that wait and the checklists in progress, and stays read-only in Chat mode', () => {
+    const data = sample();
+    const reminder = (id: string, title: string, at: string, extra: Partial<Workspace['reminders'][number]> = {}): Workspace['reminders'][number] => ({ id, title, at, note: '', projectId: '', done: false, notified: false, createdAt: '', ...extra });
+    data.reminders.push(reminder('r1', 'Finir le projet', '2027-02-01T18:00', { projectId: 'p1' }), reminder('r2', 'Appeler le tuteur', '2027-02-01T09:00'), reminder('r3', 'Déjà fait', '2027-01-30T09:00', { done: true }));
+    data.checklists.push({ id: 'l1', title: 'Soutenance', items: [{ id: 'i1', text: 'Slides', done: true }, { id: 'i2', text: 'Répéter', done: false }], projectId: '', remindAt: '', notified: false, createdAt: '', source: 'agent' }, { id: 'l2', title: 'Terminée', items: [{ id: 'i3', text: 'x', done: true }], projectId: '', remindAt: '', notified: false, createdAt: '', source: 'manual' });
+    const context = workspaceContext(data, now);
+    expect(context).toContain('Rappels en attente (2) :');
+    expect(context).toContain('à 09:00 : Appeler le tuteur · heure passée\n');
+    expect(context).toContain('(aujourd’hui) à 18:00 : Finir le projet · projet Mini shell');
+    expect(context).toContain('Checklists en cours (1), étapes validées par l’utilisateur :\n- Soutenance : 1/2 validées · reste : Répéter');
+    expect(context).not.toContain('Déjà fait');
+    expect(context).not.toContain('Terminée');
+    // With tools the summary says the agent can act, except in Chat mode where it only reads.
+    expect(systemWithContext(agent('local'), data, now, '--- Outils ---')).not.toContain('(lecture seule)');
+    expect(systemWithContext(agent('local'), data, now, '--- Outils ---', false)).toContain('(lecture seule)');
+  });
   it('is identical from one message to the next while nothing changes', () => {
     const data = sample();
     expect(workspaceContext(data, now)).toBe(workspaceContext(data, new Date('2027-02-01T18:30:00')));

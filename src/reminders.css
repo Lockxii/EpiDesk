@@ -1,0 +1,85 @@
+/* Rappels page: reminders on the left, checklists on the right */
+.reminders-page{display:flex;flex-direction:column;min-width:0}
+.reminders-page .page-head{margin-bottom:20px}
+.reminders-lead{margin:4px 0 0;color:var(--muted);font:400 12px Poppins,sans-serif}
+.reminders-banner{display:flex;align-items:center;gap:10px;margin-bottom:18px;padding:10px 12px 10px 14px;border:1px solid #e6b85c66;border-radius:12px;background:#e6b85c12;color:var(--text);font:400 12px Poppins,sans-serif}
+.reminders-banner>span{flex:1;min-width:0}.reminders-banner>.button{min-height:30px;padding:5px 12px;font-size:11px}
+.reminders-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:26px;align-items:start}
+.reminders-column{display:flex;flex-direction:column;gap:16px;min-width:0}
+.reminders-column-head{display:flex;align-items:baseline;gap:10px;min-height:22px}
+.reminders-column-head>h2{margin:0;font:600 15px Poppins,sans-serif}.reminders-column-head>small{color:var(--muted);font:400 11px Poppins,sans-serif}
+
+.reminder-add{display:flex;flex-direction:column;gap:10px;padding:12px 12px 11px;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:var(--card-shadow);transition:border-color .18s,box-shadow .18s}
+.reminder-add:focus-within{border-color:color-mix(in srgb,var(--brand) 60%,var(--line));box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 12%,transparent)}
+.reminder-add-main{display:flex;align-items:center;gap:10px;padding:2px 6px;color:var(--muted)}
+.reminder-add-main>input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--text);font:500 14px Poppins,sans-serif;padding:6px 0;box-shadow:none}
+.reminder-add-main>input::placeholder{color:var(--muted);font-weight:400}
+.reminder-add-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.reminder-add-options>.spacer{flex:1}
+.reminder-add-options .date-picker-trigger,.reminder-add-options>input[type=time],.reminder-add-options .select-trigger{min-height:34px;height:34px;border-radius:10px;font-size:12px}
+.reminder-add-options>input[type=time]{width:104px;padding:0 10px}
+.reminder-add-options>.reminder-add-project{width:auto;min-width:150px;max-width:220px}
+.reminder-add-options>.button{min-height:34px;padding:6px 16px}
+.reminder-presets{display:flex;gap:6px;flex-wrap:wrap}
+.reminder-presets>button{height:24px;padding:0 10px;border-radius:99px;border:1px solid var(--line);background:none;color:var(--muted);font:500 11px Poppins,sans-serif;cursor:pointer;transition:color .16s,border-color .16s,background-color .16s}
+.reminder-presets>button:hover{color:var(--text);border-color:color-mix(in srgb,var(--muted) 50%,var(--line))}
+.reminder-presets>button.active{color:var(--text);border-color:color-mix(in srgb,var(--brand) 60%,var(--line));background:color-mix(in srgb,var(--brand) 14%,transparent)}
+.reminder-when{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:12px}
+.reminder-dialog-hint{margin:0;font-size:12px;line-height:1.6}
+
+.reminder-group>h3,.reminder-done>summary{display:flex;align-items:center;gap:8px;margin:0 0 8px 4px;color:var(--muted);font:600 11px Poppins,sans-serif;letter-spacing:.4px;text-transform:uppercase}
+.reminder-group>h3>small,.reminder-done>summary>small{padding:1px 7px;border-radius:99px;background:color-mix(in srgb,var(--muted) 18%,transparent);font:600 10px Poppins,sans-serif;letter-spacing:0}
+.reminder-group.is-late>h3{color:var(--tone-coral)}.reminder-group.is-late>h3>small{background:color-mix(in srgb,var(--tone-coral) 20%,transparent)}
+.reminder-group>ul,.reminder-done>ul{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:var(--card-shadow);overflow:hidden}
+.reminder-row{display:flex;align-items:center;gap:12px;padding:11px 10px 11px 14px;min-width:0;transition:background-color .14s}
+.reminder-row+.reminder-row{border-top:1px solid var(--line)}
+.reminder-row:hover{background:var(--row-hover)}
+.reminder-check{flex-shrink:0;display:grid;place-items:center;width:20px;height:20px;border-radius:99px;border:1.5px solid color-mix(in srgb,var(--muted) 60%,transparent);background:none;color:transparent;cursor:pointer;transition:background-color .16s,border-color .16s,color .16s}
+.reminder-check:hover{border-color:var(--tone-green);color:color-mix(in srgb,var(--tone-green) 70%,transparent)}
+.reminder-check[aria-checked=true]{background:var(--tone-green);border-color:var(--tone-green);color:#08130e}
+.reminder-check:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.reminder-body{flex:1;min-width:0}
+.reminder-body>strong{display:block;font:500 13px/1.4 Poppins,sans-serif;overflow-wrap:anywhere}
+.reminder-body>small{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-top:2px;color:var(--muted);font:400 11px Poppins,sans-serif}
+.reminder-time,.reminder-project{display:inline-flex;align-items:center;gap:5px}
+.reminder-time{color:color-mix(in srgb,var(--text) 80%,var(--muted))}
+.reminder-body em{padding:1px 7px;border-radius:99px;background:color-mix(in srgb,var(--tone-coral) 18%,transparent);color:var(--tone-coral);font:600 10px Poppins,sans-serif;font-style:normal}
+.reminder-body em.is-soft{background:color-mix(in srgb,var(--muted) 16%,transparent);color:var(--muted)}
+.reminder-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.reminder-row.is-late .reminder-time{color:var(--tone-coral)}
+.reminder-row.is-done .reminder-body>strong{color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 60%,transparent)}
+.reminder-actions{display:flex;gap:2px;flex-shrink:0;opacity:0;transition:opacity .14s}
+.reminder-row:hover .reminder-actions,.reminder-row:focus-within .reminder-actions,.reminder-row.is-late .reminder-actions{opacity:1}
+.reminder-actions .icon-button{width:28px;height:28px;min-width:28px;color:var(--muted)}
+.reminder-actions .icon-button:hover{color:var(--text)}
+.reminder-done>summary{cursor:pointer;list-style:none;user-select:none;width:max-content;padding:3px 6px;margin-left:-2px;border-radius:8px}
+.reminder-done>summary::-webkit-details-marker{display:none}
+.reminder-done>summary:before{content:'›';display:inline-block;font-size:14px;line-height:1;transition:transform .16s}
+.reminder-done[open]>summary:before{transform:rotate(90deg)}
+.reminder-done>summary:hover{color:var(--text)}
+.reminder-done>.button{margin-top:10px;min-height:30px;padding:5px 12px;font-size:11px;color:var(--muted)}
+.reminders-column>.empty{border:1px dashed var(--line);border-radius:14px;padding:30px 24px}
+
+.checklist-card{border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:var(--card-shadow);padding:13px 12px 10px;transition:border-color .2s}
+.checklist-card.is-complete{border-color:color-mix(in srgb,var(--tone-green) 40%,var(--line))}
+.checklist-card>header{display:flex;align-items:center;gap:10px;padding:0 2px 0 6px}
+.checklist-title{flex:1;min-width:0;border:0;outline:0;background:none;box-shadow:none;color:var(--text);font:600 14.5px Poppins,sans-serif;padding:4px 6px;margin-left:-6px;border-radius:8px;text-overflow:ellipsis}
+.checklist-title:hover{background:var(--surface2)}.checklist-title:focus{background:var(--surface2);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--brand) 55%,var(--line));outline:none}
+.checklist-card>header .icon-button{width:28px;height:28px;min-width:28px;color:var(--muted);opacity:0;transition:opacity .14s}
+.checklist-card:hover>header .icon-button,.checklist-card:focus-within>header .icon-button{opacity:1}
+.checklist-meta{display:flex;gap:6px;flex-wrap:wrap;padding:6px 6px 8px}
+.checklist-tag{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:99px;border:1px solid var(--line);background:none;color:var(--muted);font:500 10.5px Poppins,sans-serif;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.checklist-tag.is-done{border-color:transparent;background:color-mix(in srgb,var(--tone-green) 18%,transparent);color:var(--tone-green)}
+.checklist-tag.is-button{cursor:pointer;border-style:dashed;transition:color .16s,border-color .16s,background-color .16s}
+.checklist-tag.is-button:hover{color:var(--text);border-color:color-mix(in srgb,var(--muted) 55%,var(--line))}
+.checklist-tag.is-button.is-set{border-style:solid;border-color:transparent;background:color-mix(in srgb,var(--tone-blue) 16%,transparent);color:var(--tone-blue)}
+.checklist-remove{flex-shrink:0;display:grid;place-items:center;width:26px;height:26px;margin-top:3px;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .14s,background-color .14s,color .14s}
+.checklist-steps>li:hover>.checklist-remove,.checklist-remove:focus-visible{opacity:1}.checklist-remove:hover{background:var(--surface3);color:var(--tone-coral)}
+.checklist-add{display:flex;align-items:center;gap:10px;margin-top:2px;padding:4px 8px 4px 10px;color:var(--muted);border-radius:9px}
+.checklist-add:focus-within{background:var(--surface2);color:var(--text)}
+.checklist-add>input{flex:1;min-width:0;border:0;outline:0;background:none;box-shadow:none;color:var(--text);font:400 12.5px Poppins,sans-serif;padding:6px 0}
+.checklist-add>input::placeholder{color:var(--muted)}
+/* No square outline around the fields of this page (the general rule draws one on every focused field): the box that holds a field shows the focus instead */
+.reminders-page input:focus,.reminders-page input:focus-visible{outline:none}
+.reminder-add-options>input[type=time]:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}
+@media (max-width:1050px){.reminders-grid{grid-template-columns:minmax(0,1fr)}}

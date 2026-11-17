@@ -2,7 +2,7 @@
 // Local agents get it by default (nothing leaves the computer); the others only when the user switches it on.
 // Lines are ordered from the most stable to the most volatile so the model server can reuse its cache between messages.
 // Dates come with their meaning already worked out ("demain", "en retard de 2 jours"): small models miscount days.
-import { localDate, ticketDone, ticketPriorityLabel, ticketStatusLabel, weekFocus } from './model';
+import { localDate, momentOf, ticketDone, ticketPriorityLabel, ticketStatusLabel, weekFocus } from './model';
 import type { Agent, Workspace } from './model';
 
 export const knowsWorkspace = (agent: Pick<Agent, 'provider' | 'workspace'>) => agent.workspace ?? agent.provider === 'local';
@@ -52,6 +52,12 @@ export function workspaceContext(data: Workspace, now = new Date(), limit = 9000
   const last = localDate(horizon), events = data.events.filter(event => event.date >= today && event.date <= last).sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
   sections.push({ heading: `Agenda, événements des 14 prochains jours (${events.length})`, empty: 'Agenda des 14 prochains jours : aucun événement prévu.', more: Math.max(0, events.length - 25), lines: events.slice(0, 25).map(event => `- ${day(event.date)} à ${event.time}, ${event.duration} min : ${event.title}${event.location ? ` · ${event.location}` : ''}`) });
 
+  // Reminders still to come or missed, and checklists with steps left: what the user asked not to forget.
+  const moment = momentOf(now), reminders = data.reminders.filter(item => !item.done).sort((a, b) => a.at.localeCompare(b.at));
+  if (reminders.length) sections.push({ heading: `Rappels en attente (${reminders.length})`, empty: '', more: Math.max(0, reminders.length - 20), lines: reminders.slice(0, 20).map(item => `- ${day(item.at.slice(0, 10))} à ${item.at.slice(11)} : ${item.title}${item.at < moment ? ' · heure passée' : ''}${projectNames.has(item.projectId) ? ` · projet ${projectNames.get(item.projectId)}` : ''}${item.note ? ` — ${clip(item.note, 100)}` : ''}`) });
+  const lists = data.checklists.filter(item => item.items.some(step => !step.done));
+  if (lists.length) sections.push({ heading: `Checklists en cours (${lists.length}), étapes validées par l’utilisateur`, empty: '', more: Math.max(0, lists.length - 10), lines: lists.slice(0, 10).map(item => `- ${item.title} : ${item.items.filter(step => step.done).length}/${item.items.length} validées${projectNames.has(item.projectId) ? ` · projet ${projectNames.get(item.projectId)}` : ''} · reste : ${clip(item.items.filter(step => !step.done).slice(0, 4).map(step => step.text).join(' ; '), 200)}`) });
+
   const week = weekFocus(data.sessions, now).reduce((sum, item) => sum + item.minutes, 0);
   const result = [
     canAct ? '--- Espace EpiDesk de l’utilisateur ---' : '--- Espace EpiDesk de l’utilisateur (lecture seule) ---',
@@ -77,12 +83,12 @@ export function workspaceContext(data: Workspace, now = new Date(), limit = 9000
 }
 
 /** The agent's instructions, followed by the workspace summary when this agent is allowed to know it. */
-export function systemWithContext(agent: Agent, data: Workspace, now = new Date(), tools = ''): string {
+export function systemWithContext(agent: Agent, data: Workspace, now = new Date(), tools = '', acts = !!tools): string {
   // The desktop side accepts 20 000 bytes of instructions: the summary takes what the user's own instructions and the tool rules leave.
   const base = agent.system.trim(), encoder = new TextEncoder(), budget = 19_000 - encoder.encode(base).length - encoder.encode(tools).length;
   const parts = [base];
   if (knowsWorkspace(agent) && budget >= 1200) {
-    let context = workspaceContext(data, now, Math.min(9000, budget), !!tools);
+    let context = workspaceContext(data, now, Math.min(9000, budget), !!tools && acts);
     while (encoder.encode(context).length > budget) context = context.slice(0, Math.floor(context.length * 0.9));
     parts.push(context);
   }

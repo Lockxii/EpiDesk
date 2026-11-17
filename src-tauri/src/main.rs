@@ -313,6 +313,8 @@ fn notify(app: tauri::AppHandle, title: String, body: String) -> Result<(), Stri
 pub(crate) struct Agent {
     pub(crate) id: String, pub(crate) provider: String, pub(crate) endpoint: String, pub(crate) model: String, pub(crate) system: String,
     #[serde(default)] pub(crate) thinking: bool,
+    /// How much the model reasons before answering: off, low, medium, high or max. Absent: `thinking` decides (local) or the provider's default.
+    #[serde(default)] pub(crate) effort: Option<String>,
 }
 /// A conversation message. Tool use adds two shapes: an assistant message carrying `tool_calls`, and a `tool` message
 /// answering one of them through `tool_call_id`.
@@ -458,12 +460,14 @@ async fn agent_chat(agent: Agent, messages: Vec<Message>) -> Result<String, Stri
 mod activity;
 mod account;
 mod agent_files;
+mod agent_run;
 mod chat;
 mod files;
 mod local;
+mod web;
 
 fn main() {
-    let app = tauri::Builder::default().manage(Storage(Mutex::new(None))).manage(chat::Requests::default()).manage(local::Local::default())
+    let app = tauri::Builder::default().manage(Storage(Mutex::new(None))).manage(chat::Requests::default()).manage(agent_run::Runs::default()).manage(local::Local::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") { let _ = window.unminimize(); let _ = window.show(); let _ = window.set_focus(); }
         }))
@@ -474,8 +478,10 @@ fn main() {
             add_attachments, open_attachment, remove_attachment, export_attachment, set_agent_key, agent_key_status, delete_agent_key, agent_models, agent_chat,
             chat::agent_chat_stream, chat::cancel_chat, files::save_media, files::read_media, files::media_folder, files::clean_files, files::export_text, files::import_calendar,
             agent_files::agent_artifacts_dir, agent_files::agent_list, agent_files::agent_find, agent_files::agent_read, agent_files::agent_write, agent_files::agent_edit, agent_files::agent_open,
+            agent_files::agent_append, agent_files::agent_mkdir, agent_files::agent_move, agent_files::agent_copy, agent_files::agent_delete, agent_run::agent_run, agent_run::agent_run_stop,
+            web::web_search, web::web_read, web::web_wikipedia, web::web_images, web::web_image_save, agent_files::agent_image, agent_files::agent_write_bytes,
             local::local_status, local::local_choose_server, local::local_download, local::local_cancel_download, local::local_delete_model, local::local_open_models, local::local_stop,
-            activity::activity_capability, activity::sample_activity, account::account_status, account::account_login, account::account_chat])
+            activity::activity_capability, activity::sample_activity, activity::app_icons, account::account_status, account::account_login, account::account_chat])
         .build(tauri::generate_context!()).expect("EpiDesk n’a pas pu démarrer");
     // The local model server never outlives the app.
     app.run(|handle, event| { if let tauri::RunEvent::Exit = event { local::stop(handle); } });
@@ -485,7 +491,7 @@ fn main() {
 mod tests {
     use super::*;
     use std::io::Read;
-    fn agent(url: &str) -> Agent { Agent { id: "test".into(), provider: "compatible".into(), endpoint: url.into(), model: "test".into(), system: String::new(), thinking: false } }
+    fn agent(url: &str) -> Agent { Agent { id: "test".into(), provider: "compatible".into(), endpoint: url.into(), model: "test".into(), system: String::new(), thinking: false, effort: None } }
     #[test] fn rejects_remote_http_and_credentials() {
         for url in ["http://example.com/v1", "https://user:pass@example.com", "file:///etc/passwd", "https://example.com/?key=secret"] { assert!(endpoint(&agent(url), "models").is_err()); }
     }

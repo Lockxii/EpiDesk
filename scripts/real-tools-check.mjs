@@ -49,32 +49,34 @@ try {
   }
   await expect(page.locator('.agent-chat-head')).toContainText('Bonsai');
 
-  // Sends one request in a new discussion (or the current one), allows file changes when asked, and reports what happened.
-  const ask = async (name, text, { fresh = true, expectTools = [], thinking = false } = {}) => {
+  // Sends one request in a new discussion (or the current one), agrees to whatever the app asks (file changes, deletions,
+  // addresses, commands), and reports what happened. `level` is the reasoning level picked under the composer.
+  const ask = async (name, text, { fresh = true, expectTools = [], level = 'Sans réflexion' } = {}) => {
     if (only.length && !only.includes(name)) return;
+    // A tool may have shown another page: come back to the chat.
+    if (!await page.locator('.agent-chat-head').isVisible()) { await page.getByRole('navigation', { name: 'Outils' }).getByRole('button', { name: 'Agents', exact: true }).click(); await expect(page.locator('.agent-chat-head')).toBeVisible(); }
     if (fresh) await page.getByRole('button', { name: 'Nouvelle discussion', exact: true }).click();
-    const toggle = page.getByRole('group', { name: 'Options de l’agent' }).getByRole('button', { name: 'Réflexion' });
-    if ((await toggle.getAttribute('aria-pressed') === 'true') !== thinking) await toggle.click();
+    const picker = page.getByRole('group', { name: 'Options du message' }).getByRole('slider', { name: 'Niveau de réflexion' });
+    if (await picker.getAttribute('aria-valuetext') !== level) { await picker.fill(String(['Sans réflexion', 'Réflexion rapide', 'Réflexion normale', 'Réflexion poussée', 'Réflexion max'].indexOf(level))); await expect(picker).toHaveAttribute('aria-valuetext', level); }
     const count = () => { const data = workspace(); return (data.conversations ?? []).reduce((sum, item) => sum + item.messages.length, 0); };
     const before = count();
     await page.getByLabel('Message à l’agent').fill(text);
     const sent = Date.now();
     await page.getByLabel('Message à l’agent').press('Enter');
     let allowed = 0;
-    const statuses = [];
-    for (;;) {
-      const state = await page.evaluate(() => ({ busy: !!document.querySelector('.agent-send.is-stop'), confirm: !!document.querySelector('.agent-confirm'), status: document.querySelector('.agent-thinking')?.textContent?.trim() || '', failure: document.querySelector('.agent-transcript .agent-error')?.textContent || '' }));
+    const statuses = [], asked = [];
+    // The answer is over once it is saved (the chat itself may no longer be on screen).
+    while (count() < before + 2) {
+      const state = await page.evaluate(() => ({ confirm: document.querySelector('.agent-confirm strong')?.textContent || '', detail: document.querySelector('.agent-confirm code')?.textContent || '', status: document.querySelector('.agent-thinking')?.textContent?.trim() || '', failure: document.querySelector('.agent-transcript .agent-error')?.textContent || '' }));
       if (state.status && statuses.at(-1) !== state.status) statuses.push(state.status);
       if (state.failure) throw new Error(`erreur affichée : ${state.failure}`);
-      if (state.confirm) { allowed++; await page.locator('.agent-confirm').getByRole('button', { name: 'Autoriser', exact: true }).click(); }
-      if (!state.busy && Date.now() - sent > 800) break;
-      if (Date.now() - sent > 5 * 60_000) throw new Error('pas de fin de réponse après 5 minutes');
+      if (state.confirm) { allowed++; asked.push(`${state.confirm} : ${state.detail}`); await page.locator('.agent-confirm').getByRole('button', { name: 'Autoriser', exact: true }).click(); }
+      if (Date.now() - sent > 6 * 60_000) throw new Error('pas de fin de réponse après 6 minutes');
       await page.waitForTimeout(150);
     }
     const seconds = (Date.now() - sent) / 1000;
-    await expect.poll(count, { timeout: 10000 }).toBeGreaterThanOrEqual(before + 2);
     const message = [...workspace().conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0].messages.at(-1), steps = message.steps ?? [];
-    log(`\n■ ${name} — « ${text} »  (${seconds.toFixed(1)} s${thinking ? ', réflexion activée' : ''}${allowed ? `, ${allowed} écriture(s) autorisée(s)` : ''})`);
+    log(`\n■ ${name} — « ${text} »  (${seconds.toFixed(1)} s${level === 'Sans réflexion' ? '' : `, ${level.toLowerCase()}`}${allowed ? `, ${allowed} accord(s) donné(s) : ${asked.join(' | ')}` : ''})`);
     for (const item of steps) log(`    ${item.ok ? '✓' : '✗'} [${item.tool}] ${item.label}`);
     log(`    états affichés : ${statuses.length > 8 ? [...statuses.slice(0, 4), `… (${statuses.length - 7} autres)`, ...statuses.slice(-3)].join(' → ') : statuses.join(' → ')}`);
     if (message.thinking) log(`    raisonnement : ${message.thinking.length} caractères — ${message.thinking.replace(/\s+/g, ' ').slice(0, 160)}…`);
@@ -106,13 +108,38 @@ try {
   await ask('modifier', 'modifie-le pour qu’il renvoie 1 au lieu de 0', { fresh: false, expectTools: ['edit_file'] });
   await ask('chercher', 'retrouve dans mes fichiers celui qui contient printf', { expectTools: ['find_files'] });
   await ask('lien', 'enregistre le lien https://en.cppreference.com/w/c sous le nom « Référence C »', { expectTools: ['add_link'] });
-  await ask('réflexion', 'par quel ticket du Mini shell je devrais commencer, et pourquoi ?', { thinking: true });
   await ask('flou', 'crée un ticket');
+  // Internet: a search, the encyclopedia, a page whose address the user gave.
+  await ask('web', 'cherche sur internet quelle est la dernière version stable de Rust', { expectTools: ['web_search'] });
+  await ask('web2', 'cherche sur le web comment fonctionne la commande dup2 en C et explique-moi en bref', { expectTools: ['web_search'] });
+  await ask('wikipédia', 'c’est quoi un sémaphore en informatique ? regarde sur Wikipédia', { expectTools: ['wikipedia'] });
+  await ask('page', 'lis la page https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html et résume-la en trois points', { expectTools: ['read_page'] });
+  // Everyday helpers.
+  await ask('calcul', 'combien font 17,5 % de 2480 ?', { expectTools: ['calculate'] });
+  await ask('heure', 'quelle heure est-il ?', { expectTools: ['get_time'] });
+  await ask('lister', 'quels tickets sont terminés ?', { expectTools: ['list_tickets'] });
+  await ask('module', 'j’ai eu 3,5 au module B-CPE-110, il vaut 5 crédits', { expectTools: ['save_module'] });
+  await ask('supprimer', 'supprime le ticket « Gérer les pipes »', { expectTools: ['delete_item'] });
+  await ask('compléter', 'ajoute la ligne « // TODO : gérer les signaux » à la fin de main.c du Mini shell', { expectTools: [] });
+  await ask('renommer', 'renomme le fichier lexer.h du Mini shell en lexer.hpp', { expectTools: ['move_file'] });
+  await ask('thème', 'passe l’app en thème clair', { expectTools: ['change_settings'] });
+  await ask('thème2', 'remets le thème sombre', { expectTools: ['change_settings'] });
+  await ask('focus', 'lance un focus de 20 minutes sur le Mini shell', { expectTools: ['start_focus'] });
+  await ask('ouvrir', 'ouvre la page de l’agenda', { expectTools: ['open_page'] });
+  // The same question at three reasoning levels: the time and the size of the reasoning show what each one costs.
+  await ask('réflexion0', 'par quel ticket du Mini shell je devrais commencer, et pourquoi ?');
+  await ask('réflexion1', 'par quel ticket du Mini shell je devrais commencer, et pourquoi ?', { level: 'Réflexion rapide' });
+  await ask('réflexion2', 'par quel ticket du Mini shell je devrais commencer, et pourquoi ?', { level: 'Réflexion normale' });
+  await ask('réflexion3', 'par quel ticket du Mini shell je devrais commencer, et pourquoi ?', { level: 'Réflexion poussée' });
+  await ask('réflexion+outil', 'ajoute un ticket pour relire le parser, priorité basse', { level: 'Réflexion rapide', expectTools: ['create_ticket'] });
 
   const data = workspace();
   log(`\nÉtat final : projets ${data.projects.map(item => item.name).join(', ')} · tickets ${data.tickets.map(item => `${item.title} [${item.status}]`).join(', ')}`);
   log(`  événements ${data.events.map(item => `${item.title} ${item.date} ${item.time} ${item.duration} min`).join(', ') || 'aucun'} · notes ${data.notes.map(item => item.title).join(', ')} · liens ajoutés ${data.resources.filter(item => /cppreference/.test(item.url)).map(item => item.name).join(', ') || 'aucun'}`);
   log(`  main.c : ${fs.readFileSync(source, 'utf8').replace(/\s+/g, ' ')}`);
+  log(`  modules ${data.academics.modules.map(item => `${item.title} ${item.grade}/4 ${item.credits} ECTS`).join(', ') || 'aucun'} · thème ${data.settings.theme} · minuteur ${await page.evaluate(() => localStorage.getItem('epidesk-focus'))}`);
+  // How much of the model's 16 384 tokens the longest request used.
+  try { const sizes = [...fs.readFileSync(path.join(dataDir, 'local-ai.log'), 'utf8').matchAll(/n_tokens = (\d+)/g)].map(found => Number(found[1])); log(`  plus longue requête : ${Math.max(0, ...sizes)} tokens sur 16384 (${sizes.length} requêtes)`); } catch { /* pas de journal */ }
   // What was really written to disk: the beginning and the end of each file.
   for (const name of [...fs.readdirSync(artifacts).map(file => path.join(artifacts, file)), ...fs.readdirSync(folder).filter(file => file !== 'main.c').map(file => path.join(folder, file))]) {
     const content = fs.readFileSync(name, 'utf8'), flat = content.split('\n').join('⏎');

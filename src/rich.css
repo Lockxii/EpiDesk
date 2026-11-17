@@ -1,0 +1,89 @@
+/* What an answer shows besides text: checklist, cards, revision cards, charts, images. Shared with the Rappels page. */
+.rich-blocks{display:flex;flex-direction:column;gap:10px;margin:10px 0 2px;max-width:640px;container-type:inline-size}
+.rich-block{position:relative;margin:0;border:1px solid var(--line);border-radius:14px;background:var(--surface2);box-shadow:var(--card-shadow);overflow:hidden;animation:rise-in-sm .28s var(--ease-out) both}
+[data-motion="reduce"] .rich-block{animation:none}
+.rich-block h4{margin:0;font:600 14px/1.35 Poppins,sans-serif;color:var(--text);overflow-wrap:anywhere}
+.rich-kind{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:99px;background:color-mix(in srgb,var(--tone,var(--tone-blue)) 16%,transparent);color:var(--tone,var(--tone-blue));font:600 10.5px Poppins,sans-serif;letter-spacing:.2px;white-space:nowrap}
+
+/* Checklist: steps to tick */
+.checklist-progress{display:inline-flex;align-items:center;gap:8px;flex-shrink:0;color:var(--muted);font:600 11px Poppins,sans-serif}
+.checklist-progress>i{position:relative;width:64px;height:5px;border-radius:99px;background:color-mix(in srgb,var(--muted) 22%,transparent);overflow:hidden}
+.checklist-progress>i:after{content:'';position:absolute;inset:0;border-radius:99px;background:var(--tone-blue);transform-origin:left;transform:scaleX(var(--ratio,0));transition:transform .35s var(--ease-out),background-color .2s}
+.checklist-progress.is-complete{color:var(--tone-green)}.checklist-progress.is-complete>i:after{background:var(--tone-green)}
+.checklist-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.checklist-steps>li{display:flex;align-items:flex-start;gap:6px;min-width:0;border-radius:9px}
+.checklist-steps>li>label{position:relative;flex:1;min-width:0;display:flex;align-items:flex-start;gap:10px;padding:7px 8px;border-radius:9px;cursor:pointer;transition:background-color .14s}
+.checklist-steps>li>label:hover{background:color-mix(in srgb,var(--surface3) 55%,transparent)}
+.checklist-steps input[type=checkbox]{position:absolute;left:8px;top:8px;width:18px;height:18px;margin:0;opacity:0;cursor:pointer}
+.checklist-box{flex-shrink:0;display:grid;place-items:center;width:18px;height:18px;margin-top:1px;border-radius:6px;border:1.5px solid color-mix(in srgb,var(--muted) 60%,transparent);color:transparent;transition:background-color .16s,border-color .16s,color .16s,transform .16s var(--ease-out)}
+.checklist-steps input:checked+.checklist-box{background:var(--tone-green);border-color:var(--tone-green);color:#08130e;transform:scale(1.04)}
+.checklist-steps input:focus-visible+.checklist-box{outline:2px solid var(--accent);outline-offset:2px}
+.checklist-text{min-width:0;font:400 12.5px/1.5 Poppins,sans-serif;color:var(--text);overflow-wrap:anywhere;transition:color .16s}
+.checklist-steps>li.is-done .checklist-text{color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 60%,transparent)}
+.checklist-steps.is-static>li{padding:7px 8px;gap:10px;opacity:.75}
+
+.rich-plan>header{display:flex;align-items:center;gap:10px;padding:14px 16px 8px;flex-wrap:wrap}
+.rich-plan>header>h4{flex:1;min-width:140px}
+.rich-plan>.checklist-steps{padding:0 8px 6px}
+.rich-plan>footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 16px;border-top:1px solid var(--line);color:var(--muted);font:400 11px Poppins,sans-serif;flex-wrap:wrap}
+.rich-plan>footer em{display:inline-flex;align-items:center;gap:4px;margin-left:10px;font-style:normal;color:var(--tone-blue)}
+.rich-plan>footer>button{border:0;background:none;padding:3px 0;color:var(--accent);font:600 11px Poppins,sans-serif;cursor:pointer}
+.rich-plan>footer>button:hover{text-decoration:underline}
+.rich-plan.is-complete{border-color:color-mix(in srgb,var(--tone-green) 45%,var(--line))}
+.rich-plan.is-complete .rich-kind{--tone:var(--tone-green)}
+
+/* Pictures kept on this computer */
+.rich-picture{margin:0;min-width:0}
+.rich-picture-frame{display:block;width:100%;padding:0;border:0;background:var(--surface3);cursor:zoom-in;overflow:hidden}
+.rich-picture-frame>img{display:block;width:100%;height:100%;object-fit:cover}
+.rich-picture-frame.is-empty{display:grid;place-items:center;gap:6px;min-height:120px;cursor:default;color:var(--muted);font:400 11px Poppins,sans-serif;background:linear-gradient(110deg,var(--surface3) 30%,color-mix(in srgb,var(--surface3) 60%,var(--surface2)) 50%,var(--surface3) 70%);background-size:220% 100%;animation:rich-wait 1.4s linear infinite}
+.rich-picture-frame.is-failed{animation:none;background:var(--surface3);padding:14px;text-align:center;overflow-wrap:anywhere}
+@keyframes rich-wait{to{background-position:-220% 0}}
+[data-motion="reduce"] .rich-picture-frame.is-empty{animation:none}
+.rich-picture>figcaption{padding:5px 12px 6px;color:var(--muted);font:400 10px/1.4 Poppins,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rich-picture.is-banner>.rich-picture-frame{height:150px}
+.rich-picture.is-banner>figcaption{position:absolute;top:122px;right:8px;max-width:calc(100% - 16px);padding:2px 8px;border-radius:99px;background:#000a;color:#fffd;backdrop-filter:blur(6px)}
+.rich-image{width:fit-content;max-width:100%}
+.rich-image>.rich-picture>.rich-picture-frame:not(.is-empty){width:auto}
+.rich-image>.rich-picture>.rich-picture-frame>img{width:auto;height:auto;max-width:100%;max-height:420px;object-fit:contain}
+.rich-image>.rich-picture>.rich-picture-frame.is-empty{width:min(360px,100%)}
+.rich-image>.rich-picture{display:table;max-width:100%}
+.rich-image>.rich-picture>figcaption{display:table-caption;caption-side:bottom;white-space:normal}
+
+/* Cards: fiche, mémo, définition, astuce, attention */
+.rich-card{display:flex;--tone:var(--tone-blue)}
+.rich-card:before{content:'';flex:0 0 4px;background:var(--tone)}
+.rich-card.kind-memo{--tone:#e6b85c}.rich-card.kind-definition{--tone:#ad83ee}.rich-card.kind-astuce{--tone:var(--tone-green)}.rich-card.kind-attention{--tone:var(--tone-coral)}
+[data-theme=light] .rich-card.kind-memo{--tone:#a8760f}[data-theme=light] .rich-card.kind-definition{--tone:#7a48c9}
+.rich-card-body{flex:1;min-width:0;padding:14px 16px 15px}
+.rich-card-body>header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}
+.rich-copy{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .14s,background-color .14s,color .14s}
+.rich-card:hover .rich-copy,.rich-copy:focus-visible{opacity:1}.rich-copy:hover{background:var(--surface3);color:var(--text)}
+.rich-card-body>p{margin:7px 0 0;color:color-mix(in srgb,var(--text) 86%,var(--muted));font:400 12.5px/1.65 Poppins,sans-serif;overflow-wrap:anywhere;white-space:pre-line}
+.rich-card-body>ul{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.rich-card-body>ul>li{position:relative;padding-left:16px;font:400 12.5px/1.55 Poppins,sans-serif;overflow-wrap:anywhere}
+.rich-card-body>ul>li:before{content:'';position:absolute;left:2px;top:.62em;width:6px;height:6px;border-radius:99px;background:var(--tone)}
+.rich-card>.rich-picture.is-side{order:2;flex:0 0 34%;max-width:210px;display:flex;flex-direction:column}
+.rich-card>.rich-picture.is-side>.rich-picture-frame{flex:1;min-height:130px}
+@container (max-width:420px){.rich-card.has-picture{flex-wrap:wrap}}
+
+/* Revision cards: one at a time, turned over on a click */
+.rich-flashcards{padding:14px 16px 12px;--tone:#ad83ee}
+.rich-flashcards>header{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.rich-flashcards>header>h4{flex:1;min-width:120px}.rich-flashcards>header>b{color:var(--muted);font:600 11px Poppins,sans-serif}
+.flashcard{position:relative;display:block;width:100%;min-height:150px;padding:0;border:0;background:none;color:inherit;cursor:pointer;perspective:1100px;text-align:center}
+.flashcard-face{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:18px 22px;border-radius:12px;border:1px solid var(--line);background:var(--surface);backface-visibility:hidden;transition:transform .45s var(--ease-emph),opacity .2s}
+.flashcard-face>small{color:var(--tone);font:600 10px Poppins,sans-serif;letter-spacing:1.2px;text-transform:uppercase}
+.flashcard-face>span{font:500 14px/1.5 Poppins,sans-serif;overflow-wrap:anywhere;max-height:100%;overflow:auto}
+.flashcard-face>em{position:absolute;bottom:9px;left:0;right:0;color:var(--muted);font:400 10px Poppins,sans-serif;font-style:normal;opacity:.75}
+.flashcard-face.is-back{transform:rotateY(180deg);background:color-mix(in srgb,var(--tone) 10%,var(--surface));border-color:color-mix(in srgb,var(--tone) 40%,var(--line))}
+.flashcard.is-turned .flashcard-face.is-front{transform:rotateY(-180deg)}.flashcard.is-turned .flashcard-face.is-back{transform:rotateY(0)}
+.flashcard:focus-visible{outline:none}.flashcard:focus-visible .flashcard-face{box-shadow:0 0 0 2px var(--accent)}
+[data-motion="reduce"] .flashcard-face{transition:none}
+.rich-flashcards>footer{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:10px}
+.rich-flashcards>footer>button{display:grid;place-items:center;width:28px;height:28px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--text);cursor:pointer}
+.rich-flashcards>footer>button:hover:enabled{border-color:var(--accent)}.rich-flashcards>footer>button:disabled{opacity:.4;cursor:default}
+.flashcard-dots{display:flex;gap:5px}.flashcard-dots>i{width:6px;height:6px;border-radius:99px;background:color-mix(in srgb,var(--muted) 35%,transparent);transition:background-color .2s,transform .2s}.flashcard-dots>i.active{background:var(--tone);transform:scale(1.25)}
+
+.rich-chart{padding:8px 10px;background:var(--surface)}
+.rich-chart>img{display:block;width:100%;height:auto}

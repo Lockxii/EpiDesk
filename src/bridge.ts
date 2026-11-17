@@ -73,11 +73,12 @@ function accountPrompt(agent:Agent,messages:Pick<Conversation['messages'][number
 // `thinking` events carry the model's reasoning when it reasons before answering. With `tools`, an answer may end with tool calls to run.
 export type ChatEvent = { type:'status'; text:string } | { type:'delta'; text:string } | { type:'thinking'; text:string } | { type:'tool'; name:string; size:number };
 export type ChatOutcome = { text:string; cancelled:boolean; tool_calls:ToolCall[] };
-export function streamChat(agent:Agent,messages:WireMessage[],request:string,onEvent:(event:ChatEvent)=>void,tools?:unknown[]):Promise<ChatOutcome> {
+/** `choice: 'required'` makes the model answer with a call to one of `tools` (used with a single tool the user asked for). */
+export function streamChat(agent:Agent,messages:WireMessage[],request:string,onEvent:(event:ChatEvent)=>void,tools?:unknown[],choice?:'required'):Promise<ChatOutcome> {
   if(!native) return Promise.reject(new Error('Ouvre l’application de bureau pour discuter avec tes agents'));
   if(usesAccount(agent)) return invoke<string>('account_chat',{provider:agent.provider,model:agent.model,prompt:accountPrompt(agent,messages.filter(message=>message.role!=='tool') as {role:'user'|'assistant';content:string}[])}).then(text=>({text,cancelled:false,tool_calls:[]}));
   const channel=new Channel<ChatEvent>(); channel.onmessage=onEvent;
-  return invoke<ChatOutcome>('agent_chat_stream',{agent,messages,request,tools:tools?.length?tools:null,onEvent:channel}).then(outcome=>({...outcome,tool_calls:outcome.tool_calls??[]}));
+  return invoke<ChatOutcome>('agent_chat_stream',{agent,messages,request,tools:tools?.length?tools:null,toolChoice:tools?.length&&choice?choice:null,onEvent:channel}).then(outcome=>({...outcome,tool_calls:outcome.tool_calls??[]}));
 }
 // Files an agent may reach through its tools: always a root folder plus a path inside it (checked again on the desktop side).
 export type FileEntry = { name:string; dir:boolean; size:number };
@@ -88,6 +89,29 @@ export const agentFind = (roots:string[],query:string,content:boolean) => invoke
 export const agentRead = (root:string,relative:string) => invoke<{content:string;truncated:boolean;size:number}>('agent_read',{root,relative});
 export const agentWrite = (root:string,relative:string,content:string) => invoke<{created:boolean;path:string}>('agent_write',{root,relative,content});
 export const agentEdit = (root:string,relative:string,find:string,replace:string) => invoke<{path:string}>('agent_edit',{root,relative,find,replace});
+export const agentAppend = (root:string,relative:string,content:string) => invoke<{created:boolean;path:string}>('agent_append',{root,relative,content});
+export const agentMkdir = (root:string,relative:string) => invoke<boolean>('agent_mkdir',{root,relative});
+export const agentMove = (root:string,relative:string,toRoot:string,toRelative:string) => invoke<string>('agent_move',{root,relative,toRoot,toRelative});
+export const agentCopy = (root:string,relative:string,toRoot:string,toRelative:string) => invoke<string>('agent_copy',{root,relative,toRoot,toRelative});
+/** Sends the file or folder to the system's recycle bin. */
+export const agentDelete = (root:string,relative:string) => invoke<void>('agent_delete',{root,relative});
+// A command line run in a folder the agent may reach; only called once the user allowed that exact command.
+export type RunResult = { code:number|null; output:string; timed_out:boolean; stopped:boolean; seconds:number };
+export const agentRun = (root:string,relative:string,command:string,request:string) => invoke<RunResult>('agent_run',{root,relative,command,request});
+export const agentRunStop = (request:string) => native ? invoke('agent_run_stop',{request}).then(()=>undefined,()=>undefined) : Promise.resolve();
+// Internet for agents: public pages only, checked on the desktop side.
+export type WebHit = { title:string; url:string; snippet:string };
+export type WebPage = { url:string; title:string; text:string; truncated:boolean };
+export const webSearch = (query:string) => invoke<WebHit[]>('web_search',{query});
+export const webRead = (url:string) => invoke<WebPage>('web_read',{url});
+export const webWikipedia = (query:string,lang?:string) => invoke<{title:string;url:string;extract:string}[]>('web_wikipedia',{query,lang:lang??null});
+// Images: found on catalogues of freely licensed works or made on request, kept in the agents' documents; shown from the disk as a data address.
+export type ImageHit = { title:string; url:string; page:string; license:string; creator:string };
+export const webImages = (query:string) => invoke<ImageHit[]>('web_images',{query});
+export const webImageSave = (url:string,name:string) => invoke<{root:string;path:string;size:number}>('web_image_save',{url,name});
+export const agentImage = (root:string,relative:string) => native ? invoke<string>('agent_image',{root,relative}) : desktopOnly<string>();
+/** Writes a PDF made here (base64); nothing else is accepted on the desktop side. */
+export const agentWriteBytes = (root:string,relative:string,data:string) => invoke<{created:boolean;path:string}>('agent_write_bytes',{root,relative,data});
 /** Resolves to false when the file, of a kind that could run when opened, was shown in its folder instead. */
 export const agentOpen = (root:string,relative:string,reveal=false) => native ? invoke<boolean>('agent_open',{root,relative,reveal}) : desktopOnly<boolean>();
 export const cancelChat = (request:string) => native ? invoke('cancel_chat',{request}).then(()=>undefined,()=>undefined) : Promise.resolve();
@@ -108,6 +132,8 @@ export const localOpenModels = () => native ? invoke<void>('local_open_models') 
 export const localStop = () => native ? invoke<void>('local_stop') : Promise.resolve();
 export const errorText = (e:unknown) => e instanceof Error ? e.message : String(e);
 // System notification from the desktop app; silent in the web preview.
+/** Icons of applications seen by the activity tracking, by name, each as a `data:` address of a PNG (desktop app only). */
+export const appIcons = (names:string[]) => native ? invoke<Record<string,string>>('app_icons',{names}) : Promise.resolve({} as Record<string,string>);
 export function notify(title:string,body:string){ if(native) void invoke('notify',{title,body}).catch(()=>{}); }
 export async function exportCalendar(content:string) {
   if(native) return invoke<boolean>('export_calendar',{content});

@@ -1,7 +1,7 @@
 //! Files an agent may reach through its tools: its own artifacts folder (Documents/EpiDesk) and the folders the user
 //! linked to the workspace (project folders, extra folders of the agent). Every path is a root plus a relative path;
 //! nothing outside the root can be reached, not even through `..` or a link. Text files only, with size limits.
-//! Agents never run anything: these commands list, search, read and write.
+//! These commands list, search, read, write, move and copy; a deleted item goes to the system's recycle bin, never erased.
 use crate::{atomic_write, data_dir};
 use serde::Serialize;
 use std::{fs, io::Read, path::{Component, Path, PathBuf}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
@@ -39,7 +39,7 @@ fn plain(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") { Some(short) if short.as_bytes().get(1) == Some(&b':') => PathBuf::from(short), _ => path }
 }
-fn artifacts(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn artifacts(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     // A development build (another identifier) keeps its artifacts apart from the real ones.
     let name = if app.config().identifier == "fr.epidesk.desktop" { "EpiDesk" } else { "EpiDesk (dev)" };
     let dir = app.path().document_dir().map_err(|_| "Dossier Documents indisponible")?.join(name);
@@ -60,7 +60,7 @@ fn protected_folders(home: Option<&Path>) -> Vec<PathBuf> {
     if let Some(home) = home { list.extend([".ssh", ".gnupg", ".config", ".local", ".aws", "AppData"].map(|name| home.join(name))); }
     list.into_iter().filter_map(|path| fs::canonicalize(&path).ok().map(plain)).collect()
 }
-fn check_root(app: &tauri::AppHandle, root: &str) -> Result<PathBuf, String> {
+pub(crate) fn check_root(app: &tauri::AppHandle, root: &str) -> Result<PathBuf, String> {
     let given = Path::new(root);
     if root.len() > 1000 || !given.is_absolute() { return Err("Dossier invalide".into()); }
     let root = fs::canonicalize(given).map(plain).map_err(|_| "Dossier introuvable sur cet ordinateur")?;
@@ -219,6 +219,170 @@ pub async fn agent_edit(app: tauri::AppHandle, root: String, relative: String, f
 }
 
 #[tauri::command]
+pub async fn agent_append(app: tauri::AppHandle, root: String, relative: String, content: String) -> Result<WriteResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = check_root(&app, &root)?;
+        let path = resolve(&root, &relative)?;
+        let created = !path.exists();
+        let mut text = if created { String::new() } else { let (text, truncated, _) = read_text(&path, MAX_WRITE)?; if truncated { return Err("Fichier trop volumineux pour être complété (400 Ko maximum)".into()); } text };
+        if !text.is_empty() && !text.ends_with('\n') { text.push('\n'); }
+        text.push_str(&content);
+        if !text.ends_with('\n') { text.push('\n'); }
+        check_writable(&path, &text)?;
+        if created { if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|_| "Impossible de créer le dossier")?; } resolve(&root, &relative)?; } else { keep_history(&app, &path); }
+        atomic_write(&path, text.as_bytes())?;
+        Ok(WriteResult { created, path: path.to_string_lossy().into_owned() })
+    }).await.map_err(|_| "Écriture interrompue")?
+}
+
+#[tauri::command]
+pub async fn agent_mkdir(app: tauri::AppHandle, root: String, relative: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = check_root(&app, &root)?;
+        let path = resolve(&root, &relative)?;
+        if path.is_dir() { return Ok(false); }
+        if path.exists() { return Err("Un fichier porte déjà ce nom".into()); }
+        fs::create_dir_all(&path).map_err(|_| "Impossible de créer le dossier")?;
+        resolve(&root, &relative)?;
+        Ok(true)
+    }).await.map_err(|_| "Création interrompue")?
+}
+
+/// Where a moved or copied item lands: a new name that is not a program, inside a folder that exists or can be created.
+fn destination(app: &tauri::AppHandle, root: &str, relative: &str) -> Result<PathBuf, String> {
+    let root = check_root(app, root)?;
+    let path = resolve(&root, relative)?;
+    if path == root { return Err("Indique un nom dans le dossier de destination".into()); }
+    if path.exists() { return Err("Un fichier ou un dossier porte déjà ce nom à l’arrivée : rien n’a été remplacé".into()); }
+    check_writable(&path, "")?;
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|_| "Impossible de créer le dossier de destination")?; }
+    resolve(&root, relative)
+}
+fn source(app: &tauri::AppHandle, root: &str, relative: &str) -> Result<PathBuf, String> {
+    let root = check_root(app, root)?;
+    let path = resolve(&root, relative)?;
+    if path == root { return Err("Le dossier lui-même ne peut pas être déplacé ni supprimé".into()); }
+    // A link is never followed out of the folder: `resolve` checked where it really points.
+    if !path.exists() { return Err("Fichier ou dossier introuvable".into()); }
+    Ok(path)
+}
+
+/// Moves or renames a file or a folder. Nothing is ever replaced.
+#[tauri::command]
+pub async fn agent_move(app: tauri::AppHandle, root: String, relative: String, to_root: String, to_relative: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let from = source(&app, &root, &relative)?;
+        let to = destination(&app, &to_root, &to_relative)?;
+        if to.starts_with(&from) { return Err("Un dossier ne peut pas être déplacé dans lui-même".into()); }
+        if fs::rename(&from, &to).is_err() {
+            // Another drive: a file is copied then removed; a folder stays where it is.
+            if !from.is_file() { return Err("Ce dossier ne peut pas être déplacé vers un autre disque".into()); }
+            fs::copy(&from, &to).map_err(|_| "Déplacement impossible")?;
+            fs::remove_file(&from).map_err(|_| "Le fichier a été copié, mais l’original n’a pas pu être retiré")?;
+        }
+        Ok(to.to_string_lossy().into_owned())
+    }).await.map_err(|_| "Déplacement interrompu")?
+}
+
+#[tauri::command]
+pub async fn agent_copy(app: tauri::AppHandle, root: String, relative: String, to_root: String, to_relative: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let from = source(&app, &root, &relative)?;
+        if !from.is_file() { return Err("Seuls les fichiers peuvent être copiés".into()); }
+        if fs::metadata(&from).map(|meta| meta.len() > 200 * 1024 * 1024).unwrap_or(true) { return Err("Fichier trop volumineux pour être copié (200 Mo maximum)".into()); }
+        let to = destination(&app, &to_root, &to_relative)?;
+        fs::copy(&from, &to).map_err(|_| "Copie impossible")?;
+        Ok(to.to_string_lossy().into_owned())
+    }).await.map_err(|_| "Copie interrompue")?
+}
+
+/// Sends a file or a folder to the system's recycle bin, where it can be restored. Nothing is erased for good.
+#[cfg(windows)]
+pub fn recycle(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct Operation { hwnd: *mut std::ffi::c_void, wFunc: u32, pFrom: *const u16, pTo: *const u16, fFlags: u16, fAnyOperationsAborted: i32, hNameMappings: *mut std::ffi::c_void, lpszProgressTitle: *const u16 }
+    #[link(name = "shell32")]
+    extern "system" { fn SHFileOperationW(operation: *mut Operation) -> i32; }
+    // Delete, keeping the item restorable; no dialog, except a warning if it could not go to the bin.
+    const DELETE: u32 = 3;
+    const FLAGS: u16 = 0x0040 | 0x0010 | 0x0004 | 0x0400 | 0x4000;
+    // The list of paths ends with two zeros.
+    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut operation = Operation { hwnd: std::ptr::null_mut(), wFunc: DELETE, pFrom: from.as_ptr(), pTo: std::ptr::null(), fFlags: FLAGS, fAnyOperationsAborted: 0, hNameMappings: std::ptr::null_mut(), lpszProgressTitle: std::ptr::null() };
+    // SAFETY: the structure matches the 64-bit layout of SHFILEOPSTRUCTW and `from` outlives the call.
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    if code != 0 || operation.fAnyOperationsAborted != 0 || path.exists() { return Err("La mise à la corbeille a échoué".into()); }
+    Ok(())
+}
+/// Freedesktop trash: the item moves to the user's Trash folder with a note saying where it came from.
+#[cfg(not(windows))]
+pub fn recycle(path: &Path) -> Result<(), String> {
+    let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))).ok_or("Corbeille introuvable")?.join("Trash");
+    let (files, info) = (base.join("files"), base.join("info"));
+    fs::create_dir_all(&files).and_then(|_| fs::create_dir_all(&info)).map_err(|_| "Corbeille inaccessible")?;
+    let name = path.file_name().ok_or("Chemin invalide")?.to_string_lossy().into_owned();
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let kept = if files.join(&name).exists() { format!("{stamp}-{name}") } else { name };
+    let escaped: String = path.to_string_lossy().bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect();
+    fs::write(info.join(format!("{kept}.trashinfo")), format!("[Trash Info]\nPath={escaped}\nDeletionDate={}\n", utc_stamp(stamp))).map_err(|_| "Corbeille inaccessible")?;
+    fs::rename(path, files.join(&kept)).map_err(|_| { let _ = fs::remove_file(info.join(format!("{kept}.trashinfo"))); "La mise à la corbeille a échoué (autre disque ?)".to_string() })
+}
+/// Seconds since 1970 as AAAA-MM-JJThh:mm:ss (UTC), for the trash note.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn utc_stamp(seconds: u64) -> String {
+    let (days, rest) = ((seconds / 86_400) as i64 + 719_468, seconds % 86_400);
+    let (era, day_of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let (day, month) = (day_of_year - (153 * shifted + 2) / 5 + 1, if shifted < 10 { shifted + 3 } else { shifted - 9 });
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+#[tauri::command]
+pub async fn agent_delete(app: tauri::AppHandle, root: String, relative: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || recycle(&source(&app, &root, &relative)?)).await.map_err(|_| "Suppression interrompue")?
+}
+
+/// An image of a reachable folder as an address the interface can show (a `data:` address: the window loads nothing from the disk by itself).
+/// Bitmaps are recognised by their bytes; an SVG is only ever shown as an image, where nothing it contains can run.
+#[tauri::command]
+pub async fn agent_image(app: tauri::AppHandle, root: String, relative: String) -> Result<String, String> {
+    use base64::Engine;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = resolve(&check_root(&app, &root)?, &relative)?;
+        let meta = fs::metadata(&path).map_err(|_| "Image introuvable")?;
+        if !meta.is_file() || meta.len() > 8 * 1024 * 1024 { return Err("Image introuvable ou trop volumineuse (8 Mo maximum)".into()); }
+        let bytes = fs::read(&path).map_err(|_| "Image illisible")?;
+        let svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) && std::str::from_utf8(&bytes).is_ok_and(|text| text.contains("<svg"));
+        let mime = if svg { "image/svg+xml" } else { match crate::web::image_kind(&bytes) { Some("jpg") => "image/jpeg", Some("png") => "image/png", Some("gif") => "image/gif", Some("webp") => "image/webp", _ => return Err("Ce fichier n’est pas une image".into()) } };
+        Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+    }).await.map_err(|_| "Lecture interrompue")?
+}
+
+/// Writes a PDF made by the interface. Only PDF files, recognised by their first bytes: no other binary file is ever written for an agent.
+#[tauri::command]
+pub async fn agent_write_bytes(app: tauri::AppHandle, root: String, relative: String, data: String) -> Result<WriteResult, String> {
+    use base64::Engine;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Contenu illisible")?;
+        if bytes.len() > 8 * 1024 * 1024 { return Err("Document trop volumineux (8 Mo maximum)".into()); }
+        let root = check_root(&app, &root)?;
+        let path = resolve(&root, &relative)?;
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) || !bytes.starts_with(b"%PDF-") { return Err("Seuls des documents PDF peuvent être écrits ainsi".into()); }
+        if path.is_dir() { return Err("Indique un nom de fichier".into()); }
+        let created = !path.exists();
+        if created { if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|_| "Impossible de créer le dossier")?; } } else { keep_history(&app, &path); }
+        resolve(&root, &relative)?;
+        atomic_write(&path, &bytes)?;
+        Ok(WriteResult { created, path: path.to_string_lossy().into_owned() })
+    }).await.map_err(|_| "Écriture interrompue")?
+}
+
+#[tauri::command]
 /// Opens a file (or shows it in its folder). Returns false when a file that could run on open was shown in its folder instead.
 pub fn agent_open(app: tauri::AppHandle, root: String, relative: String, reveal: bool) -> Result<bool, String> {
     let path = resolve(&check_root(&app, &root)?, &relative)?;
@@ -296,6 +460,25 @@ mod tests {
         assert_eq!(replace_once("a = 1;\nb = 2;\n", "b = 2;", "b = 3;").unwrap(), "a = 1;\nb = 3;\n");
         assert!(replace_once("x x", "x", "y").unwrap_err().contains("2 fois"));
         assert!(replace_once("abc", "zzz", "y").is_err() && replace_once("abc", "", "y").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn stamps_are_utc_dates() {
+        assert_eq!(utc_stamp(0), "1970-01-01T00:00:00");
+        assert_eq!(utc_stamp(951_782_400), "2000-02-29T00:00:00");
+        assert_eq!(utc_stamp(1_767_225_599), "2025-12-31T23:59:59");
+        assert_eq!(utc_stamp(1_767_225_600), "2026-01-01T00:00:00");
+    }
+    /// Puts a real (tiny, clearly named) file in the system's recycle bin: `cargo test recycle -- --ignored`.
+    #[test] #[ignore = "met un vrai fichier dans la corbeille du système"] fn a_deleted_file_goes_to_the_recycle_bin() {
+        let root = folder("recycle");
+        let file = root.join("epidesk-essai-corbeille.txt");
+        fs::write(&file, "Fichier d’essai d’EpiDesk : peut être supprimé.").unwrap();
+        fs::create_dir_all(root.join("epidesk-essai-dossier")).unwrap();
+        fs::write(root.join("epidesk-essai-dossier").join("a.txt"), "x").unwrap();
+        recycle(&file).unwrap();
+        recycle(&root.join("epidesk-essai-dossier")).unwrap();
+        assert!(!file.exists() && !root.join("epidesk-essai-dossier").exists());
+        assert!(recycle(&root.join("absent.txt")).is_err());
         fs::remove_dir_all(root).unwrap();
     }
     #[test] fn refuses_programs_and_oversized_content() {

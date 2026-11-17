@@ -23,6 +23,8 @@ import './agents.css';
 import './progression.css';
 import './agenda-v3.css';
 import './notes-v3.css';
+import './rich.css';
+import './reminders.css';
 import { Store } from './store';
 import { App } from './App';
 import './style.css';

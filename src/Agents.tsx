@@ -1,24 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
-import { Bot, Check, ChevronDown, ExternalLink, Folder, FolderGit2, FolderPlus, HardDrive, KeyRound, LoaderCircle, LogIn, MessageSquare, Plus, RefreshCw, Settings2, Trash2, Unplug, UserRound, X } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Check, ChevronDown, ExternalLink, Folder, FolderPlus, Globe, KeyRound, LayoutGrid, LoaderCircle, LogIn, MessageSquare, PenLine, Plus, RefreshCw, Settings2, SquareTerminal, Trash2, Unplug, UserRound, Wrench, X } from 'lucide-react';
 import { agentSchema, providerInfo, uid } from './model';
-import type { Agent } from './model';
+import type { Agent, Effort } from './model';
 import { accountLogin, accountProviders, accountStatus, accountTools, deleteAgentKey, errorText, fetchModels, keyStatus, localStatus, native, openLink, pickFolder, setAgentKey, usesAccount } from './bridge';
 import type { AccountStatus } from './bridge';
-import { clearChatError, projectContext, sendChatMessage, stopChat, useChats } from './chat';
+import { clearChatError, sendChatMessage, sharedContext, stopChat, useChats } from './chat';
+import type { Mention } from './mentions';
 import { knowsWorkspace } from './chat-context';
-import { supportsTools, usesTools } from './tools';
-import { Composer, Transcript } from './ChatParts';
+import { effortChoices, effortOf, supportsTools, usesCommands, usesTools, usesWeb } from './tools';
+import { agentEffort, Composer, EffortSlider, NEW_AGENT, ProviderMark, Transcript } from './ChatParts';
 import { LocalModelPanel } from './LocalModel';
 import { useStore } from './store';
-import { Badge, Brand, Button, Field, IconButton, Modal, Select } from './ui';
+import { Badge, Button, Field, IconButton, Modal, Select } from './ui';
 import './agents.css';
 
 const providers = Object.keys(providerInfo) as Agent['provider'][];
 const supportsAccount = (provider: Agent['provider']) => (accountProviders as readonly string[]).includes(provider);
 const defaultName = (provider: Agent['provider']) => provider === 'local' ? 'Bonsai' : providerInfo[provider].name;
 const providerHint: Record<Agent['provider'], string> = { openai: 'Ton compte ChatGPT ou une clé API', anthropic: 'Ton compte Claude ou une clé API', gemini: 'Ton compte Google ou une clé API', ollama: 'Modèles locaux', compatible: 'LM Studio, Mistral…', local: 'Bonsai sur ton ordinateur, hors ligne' };
-const ProviderMark = ({ provider, size }: { provider: Agent['provider']; size: number }) => providerInfo[provider].brand ? <Brand name={providerInfo[provider].brand} size={size} /> : provider === 'local' ? <HardDrive size={size} /> : <Bot size={size} />;
+/** What each reasoning level costs with the local model (measured on Bonsai: about 60 tokens per second). */
+const effortHints: Record<Effort | 'auto', string> = { auto: 'Le fournisseur décide.', off: 'Répond tout de suite, sans raisonner.', low: 'Quelques secondes de raisonnement.', medium: 'Une vingtaine de secondes de raisonnement.', high: 'Jusqu’à une minute de raisonnement.', max: 'Raisonne sans limite : parfois plusieurs minutes.' };
+/** One line of the access list: what the agent may do, and its switch. The switch keeps a full name for screen readers. */
+function AccessRow({ icon, title, text, label, checked, disabled, onChange }: { icon: ReactNode; title: string; text: string; label: string; checked: boolean; disabled: boolean; onChange: (value: boolean) => void }) {
+  return <label className="agent-access-row"><span className="agent-access-icon">{icon}</span><span className="agent-access-text"><strong>{title}</strong><small>{text}</small></span><input className="settings-switch" type="checkbox" role="switch" aria-label={label} checked={checked} onChange={event => onChange(event.target.checked)} disabled={disabled} /></label>;
+}
 export function createAgent(provider: Agent['provider'] = 'openai'): Agent {
   return { id: uid(), provider, name: defaultName(provider), endpoint: providerInfo[provider].endpoint, model: '', color: providerInfo[provider].color, connection: supportsAccount(provider) ? 'account' : 'api', thinking: false, folders: [], autoWrite: false, system: 'Tu es un mentor informatique. Réponds en français, de manière claire et concise. Aide-moi à comprendre, construire et déboguer mes projets.' };
 }
@@ -78,10 +85,11 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
   }, [existing, initial, bindingChanged]);
   function changeProvider(provider: Agent['provider']) {
     const info = providerInfo[provider];
-    setDraft(a => ({ ...a, provider, endpoint: info.endpoint, model: '', color: info.color, workspace: undefined, tools: undefined, connection: supportsAccount(provider) ? a.connection : 'api', name: providers.some(p => defaultName(p) === a.name) ? defaultName(provider) : a.name }));
+    setDraft(a => ({ ...a, provider, endpoint: info.endpoint, model: '', color: info.color, workspace: undefined, tools: undefined, effort: undefined, thinking: false, web: undefined, commands: undefined, connection: supportsAccount(provider) ? a.connection : 'api', name: providers.some(p => defaultName(p) === a.name) ? defaultName(provider) : a.name }));
     setModels([]); setError(''); setKey('');
   }
   const account = draft.connection === 'account' && supportsAccount(draft.provider);
+  const shape = { ...draft, connection: account ? 'account' as const : 'api' as const }, efforts = effortChoices(shape), canUseTools = supportsTools(shape);
   function parseDraft() { const parsed = agentSchema.parse({ ...draft, name: draft.name.trim(), endpoint: isLocal ? providerInfo.local.endpoint : draft.endpoint.trim().replace(/\/+$/, ''), model: draft.model.trim(), connection: account ? 'account' : 'api' }); if (!account && !isLocal) validateEndpoint(parsed); return parsed; }
   async function loadModels() {
     setBusy(true); setError('');
@@ -113,36 +121,51 @@ function AgentEditor({ initial, onClose, onSaved }: { initial: Agent; onClose: (
   }
   return <Modal title={existing ? 'Configurer l’agent' : 'Nouvel agent'} onClose={() => { if (!busy) onClose(); }} wide>
     <form className="agent-editor" onSubmit={save}>
-      <div className="agent-provider-picker" role="group" aria-label="Fournisseur">
-        {providers.map(provider => <button type="button" className={draft.provider === provider ? 'selected' : ''} key={provider} disabled={busy} onClick={() => changeProvider(provider)} aria-pressed={draft.provider === provider}>
-          <ProviderMark provider={provider} size={24} />
-          <span>{providerInfo[provider].name}</span>
-        </button>)}
-      </div>
-      {supportsAccount(draft.provider) && <div className="agent-connection" role="radiogroup" aria-label="Connexion">{([['account', 'Mon compte', UserRound], ['api', 'Clé API', KeyRound]] as const).map(([value, label, Icon]) => <button type="button" key={value} role="radio" aria-checked={(account ? 'account' : 'api') === value} className={(account ? 'account' : 'api') === value ? 'active' : ''} disabled={busy} onClick={() => { setDraft(a => ({ ...a, connection: value })); setError(''); }}><Icon size={15} />{label}</button>)}</div>}
-      {account && <AccountPanel provider={draft.provider} />}
-      <div className="form-grid">
-        <Field label="Nom"><input className="input" value={draft.name} onChange={e => setDraft(a => ({ ...a, name: e.target.value }))} required maxLength={60} autoFocus disabled={busy}/></Field>
-        {!isLocal && <Field label="Modèle"><input className="input" value={draft.model} onChange={e => setDraft(a => ({ ...a, model: e.target.value }))} placeholder={account ? 'Par défaut (laisser vide)' : 'Identifiant du modèle'} maxLength={150} disabled={busy}/><>{models.length > 0 && <Select label="Modèles disponibles" value={draft.model} options={[{ value: '', label: 'Choisir un modèle' }, ...models.map(model => ({ value: model, label: model }))]} onChange={model => setDraft(a => ({ ...a, model }))} disabled={busy}/>}</></Field>}
-      </div>
-      {isLocal && <><LocalModelPanel model={draft.model} onModel={model => setDraft(a => ({ ...a, model }))} disabled={busy} />
-        <label className="settings-switch-row agent-thinking-switch"><span><strong>Réfléchir avant de répondre</strong><small>Plus lent, utile pour les questions difficiles. Désactivé : réponses directes.</small></span><input className="settings-switch" type="checkbox" role="switch" checked={draft.thinking} onChange={e => setDraft(a => ({ ...a, thinking: e.target.checked }))} disabled={busy} /></label></>}
-      {!account && !isLocal && <><Field label="Adresse API"><input className="input agent-mono-input" type="url" required value={draft.endpoint} onChange={e => { setDraft(a => ({ ...a, endpoint: e.target.value })); setModels([]); }} disabled={busy} maxLength={2048}/></Field>
-      <Field label="Clé API" hint={draft.provider === 'ollama' ? 'Facultative pour un modèle local.' : 'L’API est distincte de ton abonnement web.'}>
-        <div className="agent-key-row"><KeyRound size={17}/><input className="input" type="password" autoComplete="off" spellCheck={false} placeholder={hasKey ? 'Clé enregistrée · laisser vide pour la garder' : 'Clé API'} value={key} onChange={e => { setKey(e.target.value); setModels([]); }} maxLength={4096} disabled={busy}/>{hasKey && <IconButton label="Retirer la clé API" disabled={busy} onClick={() => setRemoveKey(true)}><Trash2 size={16}/></IconButton>}</div>
-      </Field>
-      <div className="agent-model-actions"><Button type="button" variant="secondary" disabled={busy || !native} onClick={() => { void loadModels(); }}>{busy ? <LoaderCircle className="agent-spin" size={15}/> : <Unplug size={15}/>} {key.trim() ? 'Sauver la clé & charger les modèles' : 'Charger les modèles'}</Button>{models.length > 0 && <Badge tone="green"><Check size={12}/> API vérifiée</Badge>}</div>
-      {!native && <p className="agent-hint">Les connexions API sont disponibles dans l’app de bureau.</p>}</>}
-      <label className="settings-switch-row agent-thinking-switch"><span><strong>Connaît mon espace EpiDesk</strong><small>{isLocal ? 'Projets, tickets, agenda, début des notes et focus sont donnés au modèle à chaque message. Rien ne quitte l’ordinateur.' : `Projets, tickets, agenda, début des notes et focus sont envoyés à ${providerInfo[draft.provider].name} à chaque message.`}</small></span><input className="settings-switch" type="checkbox" role="switch" checked={knowsWorkspace(draft)} onChange={e => setDraft(a => ({ ...a, workspace: e.target.checked }))} disabled={busy} /></label>
-      {supportsTools({ ...draft, connection: account ? 'account' : 'api' }) && <>
-        <label className="settings-switch-row agent-thinking-switch"><span><strong>Peut agir avec des outils</strong><small>Créer et modifier projets, tickets, notes et événements ; lire et écrire des fichiers dans ses dossiers. Il ne supprime rien et ne lance aucun programme.{isLocal ? '' : ' Les résultats des outils sont envoyés au fournisseur.'}</small></span><input className="settings-switch" type="checkbox" role="switch" checked={usesTools(draft)} onChange={e => setDraft(a => ({ ...a, tools: e.target.checked }))} disabled={busy} /></label>
-        {usesTools(draft) && <div className="agent-folders"><div className="agent-folders-head"><strong><Folder size={14} /> Dossiers accessibles</strong><Button variant="ghost" disabled={busy || !native || draft.folders.length >= 10} onClick={() => { void pickFolder().then(path => { if (path) setDraft(a => a.folders.includes(path) ? a : { ...a, folders: [...a.folders, path].slice(0, 10) }); }).catch(e => setError(errorText(e))); }}><FolderPlus size={14} />Ajouter un dossier</Button></div>
-          <p className="agent-hint">Toujours accessibles : le dossier Artefacts (Documents/EpiDesk) et le dossier de chaque projet qui en a un.</p>
-          {draft.folders.map(folder => <div className="agent-folder" key={folder}><code title={folder}>{folder}</code><IconButton label={`Retirer le dossier ${folder}`} disabled={busy} onClick={() => setDraft(a => ({ ...a, folders: a.folders.filter(item => item !== folder) }))}><X size={14} /></IconButton></div>)}
-          <label className="settings-switch-row agent-thinking-switch"><span><strong>Modifier les fichiers sans demander</strong><small>Désactivé : une confirmation s’affiche avant chaque écriture hors du dossier Artefacts. L’ancienne version d’un fichier modifié est gardée dans les données de l’app.</small></span><input className="settings-switch" type="checkbox" role="switch" checked={draft.autoWrite} onChange={e => setDraft(a => ({ ...a, autoWrite: e.target.checked }))} disabled={busy} /></label></div>}
-      </>}
-      <button className="agent-advanced-toggle" type="button" aria-expanded={showAdvanced} onClick={() => setShowAdvanced(v => !v)}><Settings2 size={14}/> Instructions de l’agent <ChevronDown size={14} className={showAdvanced ? 'rotated' : ''}/></button>
-      {showAdvanced && <Field label="Instructions"><textarea className="textarea" rows={5} value={draft.system} onChange={e => setDraft(a => ({ ...a, system: e.target.value }))} maxLength={20000} disabled={busy}/></Field>}
+      <section className="agent-section"><h3>Modèle</h3>
+        <div className="agent-provider-picker" role="group" aria-label="Fournisseur">
+          {providers.map(provider => <button type="button" className={draft.provider === provider ? 'selected' : ''} key={provider} disabled={busy} onClick={() => changeProvider(provider)} aria-pressed={draft.provider === provider}>
+            <ProviderMark provider={provider} size={22} />
+            <span>{providerInfo[provider].name}</span>
+          </button>)}
+        </div>
+        {supportsAccount(draft.provider) && <div className="agent-connection" role="radiogroup" aria-label="Connexion">{([['account', 'Mon compte', UserRound], ['api', 'Clé API', KeyRound]] as const).map(([value, label, Icon]) => <button type="button" key={value} role="radio" aria-checked={(account ? 'account' : 'api') === value} className={(account ? 'account' : 'api') === value ? 'active' : ''} disabled={busy} onClick={() => { setDraft(a => ({ ...a, connection: value })); setError(''); }}><Icon size={15} />{label}</button>)}</div>}
+        {account && <AccountPanel provider={draft.provider} />}
+        <div className="form-grid">
+          <Field label="Nom"><input className="input" value={draft.name} onChange={e => setDraft(a => ({ ...a, name: e.target.value }))} required maxLength={60} autoFocus disabled={busy}/></Field>
+          {!isLocal && <Field label="Modèle"><input className="input" value={draft.model} onChange={e => setDraft(a => ({ ...a, model: e.target.value }))} placeholder={account ? 'Par défaut (laisser vide)' : 'Identifiant du modèle'} maxLength={150} disabled={busy}/><>{models.length > 0 && <Select label="Modèles disponibles" value={draft.model} options={[{ value: '', label: 'Choisir un modèle' }, ...models.map(model => ({ value: model, label: model }))]} onChange={model => setDraft(a => ({ ...a, model }))} disabled={busy}/>}</></Field>}
+        </div>
+        {isLocal && <LocalModelPanel model={draft.model} onModel={model => setDraft(a => ({ ...a, model }))} disabled={busy} />}
+        {!account && !isLocal && <><Field label="Adresse API"><input className="input agent-mono-input" type="url" required value={draft.endpoint} onChange={e => { setDraft(a => ({ ...a, endpoint: e.target.value })); setModels([]); }} disabled={busy} maxLength={2048}/></Field>
+        <Field label="Clé API" hint={draft.provider === 'ollama' ? 'Facultative pour un modèle local.' : 'L’API est distincte de ton abonnement web.'}>
+          <div className="agent-key-row"><KeyRound size={17}/><input className="input" type="password" autoComplete="off" spellCheck={false} placeholder={hasKey ? 'Clé enregistrée · laisser vide pour la garder' : 'Clé API'} value={key} onChange={e => { setKey(e.target.value); setModels([]); }} maxLength={4096} disabled={busy}/>{hasKey && <IconButton label="Retirer la clé API" disabled={busy} onClick={() => setRemoveKey(true)}><Trash2 size={16}/></IconButton>}</div>
+        </Field>
+        <div className="agent-model-actions"><Button type="button" variant="secondary" disabled={busy || !native} onClick={() => { void loadModels(); }}>{busy ? <LoaderCircle className="agent-spin" size={15}/> : <Unplug size={15}/>} {key.trim() ? 'Sauver la clé & charger les modèles' : 'Charger les modèles'}</Button>{models.length > 0 && <Badge tone="green"><Check size={12}/> API vérifiée</Badge>}</div>
+        {!native && <p className="agent-hint">Les connexions API sont disponibles dans l’app de bureau.</p>}</>}
+      </section>
+      {efforts.length > 0 && <section className="agent-section"><h3>Réflexion</h3>
+        <div className="agent-effort-row"><EffortSlider wide value={effortOf(draft)} choices={efforts} disabled={busy} onChange={level => setDraft(a => ({ ...a, effort: level === 'auto' ? undefined : level, thinking: level !== 'off' && level !== 'auto' }))} /><span>{isLocal ? effortHints[effortOf(draft)] : effortOf(draft) === 'auto' ? 'Le fournisseur décide.' : 'Niveau d’effort envoyé au fournisseur ; repasse sur Auto si le modèle le refuse.'}</span></div>
+      </section>}
+      <section className="agent-section"><h3>Accès</h3>
+        <div className="agent-access">
+          <AccessRow icon={<LayoutGrid size={15} />} title="Espace EpiDesk" text="Voit tes projets, tickets, agenda et notes" label="Connaît mon espace EpiDesk" checked={knowsWorkspace(draft)} disabled={busy} onChange={value => setDraft(a => ({ ...a, workspace: value }))} />
+          {canUseTools && <AccessRow icon={<Wrench size={15} />} title="Outils" text="Agit dans EpiDesk et sur tes fichiers, selon le mode et les permissions choisis sous le message" label="Peut agir avec des outils" checked={usesTools(draft)} disabled={busy} onChange={value => setDraft(a => ({ ...a, tools: value }))} />}
+          {canUseTools && usesTools(draft) && <>
+            <AccessRow icon={<Globe size={15} />} title="Internet" text="Cherche sur le web et lit des pages" label="Recherche sur internet" checked={usesWeb(draft)} disabled={busy} onChange={value => setDraft(a => ({ ...a, web: value }))} />
+            <AccessRow icon={<SquareTerminal size={15} />} title="Commandes" text="Compile, teste, utilise git : chaque commande attend ton accord, sauf permission ou mode Yolo" label="Lancer des commandes" checked={usesCommands(draft)} disabled={busy} onChange={value => setDraft(a => ({ ...a, commands: value }))} />
+            <AccessRow icon={<PenLine size={15} />} title="Écriture directe" text="Modifie les fichiers de tes projets sans demander ; l’ancienne version est gardée" label="Modifier les fichiers sans demander" checked={draft.autoWrite} disabled={busy} onChange={value => setDraft(a => ({ ...a, autoWrite: value }))} />
+            <div className="agent-folders"><div className="agent-folders-head"><strong><Folder size={14} /> Dossiers accessibles</strong><Button variant="ghost" disabled={busy || !native || draft.folders.length >= 10} onClick={() => { void pickFolder().then(path => { if (path) setDraft(a => a.folders.includes(path) ? a : { ...a, folders: [...a.folders, path].slice(0, 10) }); }).catch(e => setError(errorText(e))); }}><FolderPlus size={14} />Ajouter un dossier</Button></div>
+              <p className="agent-hint">Toujours accessibles : le dossier Artefacts (Documents/EpiDesk) et le dossier de chaque projet qui en a un.</p>
+              {draft.folders.map(folder => <div className="agent-folder" key={folder}><code title={folder}>{folder}</code><IconButton label={`Retirer le dossier ${folder}`} disabled={busy} onClick={() => setDraft(a => ({ ...a, folders: a.folders.filter(item => item !== folder) }))}><X size={14} /></IconButton></div>)}
+            </div>
+          </>}
+        </div>
+        <p className="agent-privacy">{isLocal ? `Le modèle tourne sur ton ordinateur. ${canUseTools && usesWeb(draft) ? 'Avec Internet, seules ses recherches web en sortent.' : 'Rien ne quitte l’ordinateur.'}`
+          : knowsWorkspace(draft) ? `Tes projets, tickets, agenda et notes sont envoyés à ${providerInfo[draft.provider].name} à chaque message${canUseTools && usesTools(draft) ? ', avec les résultats des outils' : ''}.` : canUseTools && usesTools(draft) ? `Les résultats des outils sont envoyés à ${providerInfo[draft.provider].name}.` : `Seuls tes messages sont envoyés à ${providerInfo[draft.provider].name}.`}</p>
+      </section>
+      <section className="agent-section">
+        <button className="agent-advanced-toggle" type="button" aria-expanded={showAdvanced} onClick={() => setShowAdvanced(v => !v)}><Settings2 size={14}/> Instructions de l’agent <ChevronDown size={14} className={showAdvanced ? 'rotated' : ''}/></button>
+        {showAdvanced && <Field label="Instructions"><textarea className="textarea" rows={5} value={draft.system} onChange={e => setDraft(a => ({ ...a, system: e.target.value }))} maxLength={20000} disabled={busy}/></Field>}
+      </section>
       {error && <p className="agent-error" role="alert">{error}</p>}
       <div className="form-actions"><Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Annuler</Button><Button type="submit" variant="primary" disabled={busy}>{busy && <LoaderCircle size={15} className="agent-spin"/>} Enregistrer</Button></div>
     </form>
@@ -163,9 +186,8 @@ export function Agents({ open }: { open?: { agentId: string; id: string } }) {
   const request = agent ? running.get(agent.id) : undefined, isPending = !!request;
   const writing = request && request.conversationId === conversation?.id ? request : undefined;
   const project = data.projects.find(p => p.id === projectId);
-  const contextTickets = project ? data.tickets.filter(t => t.projectId === project.id) : [];
-  // The search palette can open a precise conversation.
-  useEffect(() => { if (open && data.agents.some(a => a.id === open.agentId)) { setSelectedAgentId(open.agentId); setConversationId(open.id); setText(''); } }, [open?.agentId, open?.id]);
+  // The search palette can open a precise conversation; the quick chat can ask for a new agent.
+  useEffect(() => { if (open?.agentId === NEW_AGENT) setEditor(createAgent()); else if (open && data.agents.some(a => a.id === open.agentId)) { setSelectedAgentId(open.agentId); setConversationId(open.id); setText(''); } }, [open?.agentId, open?.id]);
   function selectAgent(id: string) {
     setSelectedAgentId(id); setText(''); setProjectId('');
     setConversationId(data.conversations.filter(c => c.agentId === id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id ?? null);
@@ -179,10 +201,10 @@ export function Agents({ open }: { open?: { agentId: string; id: string } }) {
       const models = await fetchModels(value); setTestState(s => ({ ...s, [value.id]: 'success' })); toast(`API accessible · ${models.length} modèles`); }
     catch (e) { setTestState(s => ({ ...s, [value.id]: 'error' })); toast(errorText(e), true); }
   }
-  function send(retry = false) {
+  function send(retry = false, mentions: Mention[] = []) {
     if (!agent || isPending || (!retry && !text.trim())) return;
     if (!agent.model.trim() && !usesAccount(agent)) { setEditor(agent); toast('Choisis un modèle pour cet agent', true); return; }
-    const id = sendChatMessage({ agent, conversation, text, context: projectContext(data, projectId), retry, data, current, update, toast });
+    const id = sendChatMessage({ agent, conversation, text, context: sharedContext(data, projectId, mentions), retry, data, current, update, toast });
     if (id) { setConversationId(id); if (!retry) setText(''); }
   }
   async function confirmRemove() {
@@ -205,28 +227,24 @@ export function Agents({ open }: { open?: { agentId: string; id: string } }) {
       toast('Agent supprimé'); setRemove(null);
     } catch (e) { toast(errorText(e), true); }
   }
-  const links = [{ name: 'Codex', brand: 'openai', url: 'https://chatgpt.com/codex' }, { name: 'ChatGPT', brand: 'openai', url: 'https://chatgpt.com/' }, { name: 'Claude', brand: 'claude', url: 'https://claude.ai/' }, { name: 'Gemini', brand: 'gemini', url: 'https://gemini.google.com/' }];
+  const pickAgent = (id: string) => { if (id === NEW_AGENT) setEditor(createAgent()); else selectAgent(id); };
   return <div className="agents-page">
-    <div className="page-head"><div><h1>Agents</h1></div><Button variant="primary" onClick={() => setEditor(createAgent())}><Plus size={17}/> Ajouter un agent</Button></div>
-    <div className="agent-web-shortcuts" aria-label="Applications web"><span>Web</span>{links.map(link => <button key={link.name} onClick={() => { void openLink(link.url).catch(e => toast(errorText(e), true)); }}><Brand name={link.brand} size={15}/>{link.name}</button>)}</div>
-    {!agent ? <>
+    {!agent ? <div className="agents-empty">
+      <h1>Agents</h1>
+      <p>Discute avec Bonsai, qui tourne sur ton ordinateur, ou avec un service en ligne.</p>
       <div className="agent-provider-grid">{providers.map(provider => <button className="panel agent-provider-card" key={provider} onClick={() => setEditor(createAgent(provider))} style={{ '--agent-accent': providerInfo[provider].color } as CSSProperties}><div className="agent-provider-card-icon"><ProviderMark provider={provider} size={30} /></div><strong>{providerInfo[provider].name}</strong><span>{providerHint[provider]}</span><Plus size={16}/></button>)}</div>
-    </> : <>
-      <div className="agent-tabs" role="group" aria-label="Tes agents">{data.agents.map(value => <button className={`agent-tab ${agent.id === value.id ? 'active' : ''}`} key={value.id} aria-pressed={agent.id === value.id} onClick={() => selectAgent(value.id)}><ProviderMark provider={value.provider} size={19} /><span>{value.name}</span>{running.has(value.id) && <LoaderCircle size={13} className="agent-spin"/>}</button>)}</div>
-      <section className="agent-studio panel">
-        <aside className="agent-history"><div className="agent-history-head"><span>Conversations</span></div><button className={`agent-new-chat ${!conversation ? 'active' : ''}`} onClick={newConversation}><Plus size={16}/> Nouvelle discussion</button><div className="agent-history-list">{conversations.map(value => <div className={`agent-history-item ${conversation?.id === value.id ? 'selected' : ''}`} key={value.id}><button onClick={() => { setConversationId(value.id); setText(''); }}><MessageSquare size={14}/><span>{value.title || 'Nouvelle discussion'}</span></button><IconButton label={`Supprimer ${value.title || 'la conversation'}`} onClick={() => setRemove({ type: 'conversation', id: value.id })} disabled={running.get(value.agentId)?.conversationId === value.id}><Trash2 size={13}/></IconButton></div>)}</div></aside>
-        <div className="agent-chat"><header className="agent-chat-head"><div className="agent-chat-avatar" style={{ '--agent-accent': agent.color } as CSSProperties}><ProviderMark provider={agent.provider} size={23} /></div><div><strong>{agent.name}</strong><span>{agent.provider === 'local' ? agent.model.replace(/\.gguf$/, '') || 'Modèle à choisir' : agent.model || 'Modèle à choisir'}</span></div><div className="spacer"/><button className={`agent-status-test ${testState[agent.id] ?? ''}`} onClick={() => { void testConnection(agent); }} disabled={testState[agent.id] === 'testing' || isPending} title="Vérifier l’accès sans générer de message">{testState[agent.id] === 'testing' ? <LoaderCircle className="agent-spin" size={13}/> : testState[agent.id] === 'success' ? <Check size={13}/> : <Unplug size={13}/>} {testState[agent.id] === 'success' ? (agent.provider === 'local' ? 'Modèle vérifié' : 'API vérifiée') : 'Vérifier'}</button><IconButton label="Configurer cet agent" onClick={() => setEditor(agent)} disabled={isPending}><Settings2 size={18}/></IconButton><IconButton label="Supprimer cet agent" onClick={() => setRemove({ type: 'agent', id: agent.id })} disabled={isPending}><Trash2 size={17}/></IconButton></header>
-          <Transcript agent={agent} conversation={conversation} pending={writing} busy={isPending} failure={conversation ? failures.get(conversation.id) : undefined} onRetry={() => send(true)} reduceMotion={data.settings.reduceMotion}
-            empty={<div className="agent-chat-empty"><h2>Nouvelle discussion</h2>{!agent.model && <p>Choisis un modèle pour commencer.</p>}<div className="agent-prompt-grid">{['Explique-moi un concept','Aide-moi à déboguer','Découpe mon projet','Relis mon code'].map((prompt, i) => <button onClick={() => { setText(['Explique-moi simplement le concept suivant : ', 'Aide-moi à comprendre et corriger cette erreur : ', 'Aide-moi à découper mon projet en étapes concrètes.', 'Relis mon code et explique les améliorations possibles : '][i]); composer.current?.focus(); }} key={prompt}>{prompt}</button>)}</div></div>} />
-          <div className="agent-compose-area"><div className="agent-context"><FolderGit2 size={14}/><Select label="Contexte du projet" value={projectId} onChange={setProjectId} disabled={isPending} options={[{ value: '', label: 'Joindre un projet' }, ...data.projects.map(p => ({ value: p.id, label: p.name }))]}/>{project && <span>{Math.min(contextTickets.length, 20)} ticket{contextTickets.length !== 1 ? 's' : ''}</span>}{project && <IconButton label="Retirer le contexte projet" onClick={() => setProjectId('')} disabled={isPending}><X size={13}/></IconButton>}</div>
-            <Composer agent={agent} text={text} onText={setText} pending={isPending} onSend={() => send()} onStop={() => stopChat(agent.id)} input={composer} title={`Envoyer à ${providerInfo[agent.provider].name} · Entrée pour envoyer, Maj + Entrée pour une nouvelle ligne`}
-              toggles={{ thinking: agent.provider === 'local' ? agent.thinking : null, tools: supportsTools(agent) ? usesTools(agent) : null, onThinking: () => update(prev => ({ ...prev, agents: prev.agents.map(item => item.id === agent.id ? { ...item, thinking: !item.thinking } : item) })), onTools: () => update(prev => ({ ...prev, agents: prev.agents.map(item => item.id === agent.id ? { ...item, tools: !usesTools(item) } : item) })) }} />
-            {knowsWorkspace(agent) && <div className="agent-compose-caption">{agent.provider === 'local' ? `${agent.name} voit tes projets, tickets, agenda et notes${usesTools(agent) ? ', et peut agir dessus' : ', en lecture seule'}.` : `Tes projets, tickets, agenda et notes sont envoyés à ${providerInfo[agent.provider].name} à chaque message.`}</div>}
-            {project && !knowsWorkspace(agent) && <div className="agent-compose-caption">{agent.provider === 'local' ? 'Le projet et ses tickets seront lus par le modèle local, sans quitter cet ordinateur.' : `Le projet et ses tickets seront partagés avec ${providerInfo[agent.provider].name}.`}</div>}
-          </div>
+      <Button variant="primary" onClick={() => setEditor(createAgent())}><Plus size={17}/> Ajouter un agent</Button>
+    </div> : <section className="agent-studio">
+      <aside className="agent-history"><div className="agent-history-head"><span>Conversations</span></div><button className={`agent-new-chat ${!conversation ? 'active' : ''}`} onClick={newConversation}><Plus size={16}/> Nouvelle discussion</button><div className="agent-history-list">{conversations.map(value => <div className={`agent-history-item ${conversation?.id === value.id ? 'selected' : ''}`} key={value.id}><button onClick={() => { setConversationId(value.id); setText(''); }}><MessageSquare size={14}/><span>{value.title || 'Nouvelle discussion'}</span></button><IconButton label={`Supprimer ${value.title || 'la conversation'}`} onClick={() => setRemove({ type: 'conversation', id: value.id })} disabled={running.get(value.agentId)?.conversationId === value.id}><Trash2 size={13}/></IconButton></div>)}</div></aside>
+      <div className="agent-chat"><header className="agent-chat-head"><div className="agent-chat-avatar" style={{ '--agent-accent': agent.color } as CSSProperties}><ProviderMark provider={agent.provider} size={18} /></div><div><strong>{agent.name}</strong><span>{agent.provider === 'local' ? agent.model.replace(/\.gguf$/, '') || 'Modèle à choisir' : agent.model || 'Modèle à choisir'}</span></div><div className="spacer"/><button className={`agent-status-test ${testState[agent.id] ?? ''}`} onClick={() => { void testConnection(agent); }} disabled={testState[agent.id] === 'testing' || isPending} title="Vérifier l’accès sans générer de message">{testState[agent.id] === 'testing' ? <LoaderCircle className="agent-spin" size={13}/> : testState[agent.id] === 'success' ? <Check size={13}/> : <Unplug size={13}/>} {testState[agent.id] === 'success' ? (agent.provider === 'local' ? 'Modèle vérifié' : 'API vérifiée') : 'Vérifier'}</button><IconButton label="Configurer cet agent" onClick={() => setEditor(agent)} disabled={isPending}><Settings2 size={17}/></IconButton><IconButton label="Supprimer cet agent" onClick={() => setRemove({ type: 'agent', id: agent.id })} disabled={isPending}><Trash2 size={16}/></IconButton></header>
+        <Transcript agent={agent} conversation={conversation} pending={writing} busy={isPending} failure={conversation ? failures.get(conversation.id) : undefined} onRetry={() => send(true)} reduceMotion={data.settings.reduceMotion}
+          empty={<div className="agent-chat-empty"><h2>Nouvelle discussion</h2>{!agent.model && !usesAccount(agent) && <p>Choisis un modèle pour commencer.</p>}<div className="agent-prompt-grid">{['Explique-moi un concept','Aide-moi à déboguer','Découpe mon projet','Relis mon code'].map((prompt, i) => <button onClick={() => { setText(['Explique-moi simplement le concept suivant : ', 'Aide-moi à comprendre et corriger cette erreur : ', 'Aide-moi à découper mon projet en étapes concrètes.', 'Relis mon code et explique les améliorations possibles : '][i]); composer.current?.focus(); }} key={prompt}>{prompt}</button>)}</div></div>} />
+        <div className="agent-compose-area">
+          <Composer agent={agent} agents={data.agents} onAgent={pickAgent} text={text} onText={setText} pending={isPending} onSend={mentions => send(false, mentions)} onStop={() => stopChat(agent.id)} input={composer} title={`Envoyer à ${providerInfo[agent.provider].name} · Entrée pour envoyer, Maj + Entrée pour une nouvelle ligne`}
+            effort={agentEffort(agent, update)} projects={data.projects} projectId={project ? projectId : ''} onProject={setProjectId} />
         </div>
-      </section>
-    </>}
+      </div>
+    </section>}
     {editor && <AgentEditor key={editor.id} initial={editor} onClose={() => setEditor(null)} onSaved={value => { setSelectedAgentId(value.id); setTestState(s => { const next = { ...s }; delete next[value.id]; return next; }); }}/>}
     {remove && <Modal title={remove.type === 'agent' ? 'Supprimer cet agent ?' : 'Supprimer cette conversation ?'} onClose={() => setRemove(null)}><p className="agent-confirm-text">{remove.type === 'agent' ? 'Sa clé et ses conversations seront aussi supprimées.' : 'Tu pourras annuler juste après.'}</p><div className="form-actions"><Button variant="ghost" onClick={() => setRemove(null)}>Garder</Button><Button variant="danger" onClick={() => { void confirmRemove(); }}>Supprimer</Button></div></Modal>}
   </div>;

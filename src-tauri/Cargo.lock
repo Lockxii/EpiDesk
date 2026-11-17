@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "epidesk"
-version = "1.4.0"
+version = "1.7.1"
 dependencies = [
  "atomicwrites",
  "base64 0.22.1",

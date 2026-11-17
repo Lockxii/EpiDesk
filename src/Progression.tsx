@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import { BarChart3, CalendarCheck, Check, CheckCircle2, Clock3, Crown, Flame, FolderGit2, GraduationCap, Hammer, Info, LockKeyhole, Medal, Mountain, Pencil, Plus, Rocket, Settings2, Sparkles, Target, Trash2, Trophy, UserRound, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { academicsSchema, uid,localDate,ticketDone } from './model';
 import type { Workspace } from './model';
 import { errorText, openLink } from './bridge';
+import { AppMark } from './AppMark';
 import { useStore } from './store';
 import { Badge, Button, Confirm, Empty, Field, IconButton, Modal,ProjectIcon } from './ui';
 import './progression.css';
@@ -26,7 +27,16 @@ function appDays(data: Workspace) {
 }
 
 function ActivityHeatmap({ data }: { data: Workspace }) {
-  const body = useRef<HTMLDivElement>(null), [hover, setHover] = useState<{ index: number; left: number; top: number } | null>(null);
+  const tip = useRef<HTMLDivElement>(null), [hover, setHover] = useState<{ index: number; left: number; top: number; bottom: number } | null>(null);
+  // The detail of a day sits above everything (the panel would cut it): over the day when there is room, under it otherwise, never past the window's edges.
+  useLayoutEffect(() => {
+    const node = tip.current;
+    if (!node || !hover) return;
+    if (typeof node.showPopover === 'function' && !node.matches(':popover-open')) node.showPopover();
+    const width = node.offsetWidth, height = node.offsetHeight, above = hover.top - height - 10;
+    node.style.left = `${Math.max(8, Math.min(hover.left - width / 2, innerWidth - width - 8))}px`;
+    node.style.top = `${above >= 8 ? above : Math.max(8, Math.min(hover.bottom + 10, innerHeight - height - 8))}px`;
+  }, [hover]);
   const perDay = useMemo(() => {
     const map = new Map<string, { minutes: number; count: number; projects: Map<string, number> }>();
     for (const session of data.sessions) { const key = localDate(new Date(session.at)); const day = map.get(key) || { minutes: 0, count: 0, projects: new Map() }; day.minutes += session.minutes; day.count++; day.projects.set(session.projectId, (day.projects.get(session.projectId) || 0) + session.minutes); map.set(key, day); }
@@ -43,16 +53,16 @@ function ActivityHeatmap({ data }: { data: Workspace }) {
   const active = cells.filter(cell => cell.minutes > 0), total = active.reduce((sum, cell) => sum + cell.minutes, 0), best = active.reduce((top, cell) => cell.minutes > top.minutes ? cell : top, { date: '', minutes: 0, future: false });
   const hovered = hover ? cells[hover.index] : null, detail = hovered ? perDay.get(hovered.date) : undefined, dayApps = hovered ? [...(apps.get(hovered.date) || [])].sort((a, b) => b.seconds - a.seconds).slice(0, 3) : [];
   const projectName = (id: string) => data.projects.find(project => project.id === id)?.name || 'Session libre';
-  const point = (target: EventTarget) => { const element = target as HTMLElement, index = element.dataset?.index; if (index === undefined || !body.current) return; const frame = body.current.getBoundingClientRect(), rect = element.getBoundingClientRect(); setHover({ index: Number(index), left: rect.left - frame.left + rect.width / 2, top: rect.top - frame.top }); };
+  const point = (target: EventTarget) => { const element = target as HTMLElement, index = element.dataset?.index; if (index === undefined) return; const rect = element.getBoundingClientRect(); setHover({ index: Number(index), left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom }); };
   return <section className="panel progress-heatmap" aria-label="Activité de focus sur 26 semaines">
     <div className="progress-heatmap-head"><div><h2>Activité de focus</h2><span>26 dernières semaines · survole un jour pour le détail</span></div><div className="progress-heatmap-legend" aria-hidden="true"><span>Moins</span>{[0, 1, 2, 3, 4].map(level => <i key={level} className={`heat-${level}`} />)}<span>Plus</span></div></div>
     <div className="progress-heatmap-layout">
-      <div className="progress-heatmap-body" ref={body}>
+      <div className="progress-heatmap-body">
         <div className="progress-heatmap-days" aria-hidden="true"><span>Lun</span><span /><span>Mer</span><span /><span>Ven</span><span /><span>Dim</span></div>
         <div className="progress-heatmap-scroll" onScroll={() => setHover(null)}><div className="progress-heatmap-months" aria-hidden="true">{months.map((label, index) => <span key={index}>{label}</span>)}</div>
           <div className="progress-heatmap-grid" role="img" aria-label={`${active.length} jours actifs, ${hoursLabel(total)} de focus`} onPointerOver={event => point(event.target)} onPointerLeave={() => setHover(null)}>{cells.map((cell, index) => <i key={cell.date} data-index={index} className={`heat-${cell.future ? 'future' : heatLevel(cell.minutes)} ${hover?.index === index ? 'is-hover' : ''}`} />)}</div>
         </div>
-        {hovered && !hovered.future && hover && <div className={`heat-tooltip ${hover.left < 130 ? 'from-left' : ''}`} style={{ left: hover.left, top: hover.top }} role="tooltip">
+        {hovered && !hovered.future && hover && <div ref={tip} popover="manual" className="heat-tooltip" role="tooltip">
           <strong>{new Date(`${hovered.date}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</strong>
           <span className="heat-tooltip-total">{detail ? `${hoursLabel(detail.minutes)} de focus · ${detail.count} session${detail.count > 1 ? 's' : ''}` : 'Aucune session'}</span>
           {detail && <ul>{[...detail.projects].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, minutes]) => <li key={id || 'free'}><span>{projectName(id)}</span><b>{hoursLabel(minutes)}</b></li>)}</ul>}
@@ -79,7 +89,7 @@ function AppUsage({ data, onEnable }: { data: Workspace; onEnable: () => void })
   const sum = totals.reduce((total, app) => total + app.seconds, 0), top = totals[0]?.seconds || 1;
   return <section className="panel progress-apps" aria-label="Applications utilisées">
     <div className="progress-apps-head"><div><h2>Applications utilisées</h2><span>{sum ? `${hoursLabel(sum / 60)} suivies` : 'Nom de l’application et durée, sur cet appareil'}</span></div><div className="segmented" role="radiogroup" aria-label="Période">{([[1, 'Jour'], [7, '7 j'], [30, '30 j'], [90, '90 j']] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={days === value} className={days === value ? 'active' : ''} onClick={() => setDays(value)}>{label}</button>)}</div></div>
-    {totals.length ? <div className="progress-apps-list">{totals.slice(0, 10).map((app, index) => <div className="progress-app" key={app.name}><span className={`focus-app-mark color-${index % 4}`}>{app.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase()}</span><span className="progress-app-name">{app.name}</span><span className="progress-app-bar"><b style={{ width: `${Math.max(2, app.seconds / top * 100)}%` }} /></span><span className="progress-app-share">{Math.round(app.seconds / sum * 100)} %</span><strong>{hoursLabel(app.seconds / 60)}</strong></div>)}</div>
+    {totals.length ? <div className="progress-apps-list">{totals.slice(0, 10).map((app, index) => <div className="progress-app" key={app.name}><AppMark name={app.name} index={index} /><span className="progress-app-name">{app.name}</span><span className="progress-app-bar"><b style={{ width: `${Math.max(2, app.seconds / top * 100)}%` }} /></span><span className="progress-app-share">{Math.round(app.seconds / sum * 100)} %</span><strong>{hoursLabel(app.seconds / 60)}</strong></div>)}</div>
       : <div className="progress-apps-empty"><p>{data.activity.enabled ? 'Aucune application suivie sur cette période. Le suivi enregistre l’application active pendant tes sessions, ou en permanence si tu l’actives dans Paramètres.' : 'Le suivi des applications est désactivé. Il fonctionne dans l’application de bureau (Windows, Linux X11).'}</p>{!data.activity.enabled && <Button onClick={onEnable}>Ouvrir Focus pour l’activer</Button>}</div>}
   </section>;
 }

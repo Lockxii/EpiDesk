@@ -29,7 +29,7 @@ fn respond(mut stream: TcpStream, started: Instant, log: std::path::PathBuf) {
     if first.starts_with("POST /v1/chat/completions") {
         if let Some(at) = text.find("\r\n\r\n") { let _ = std::fs::OpenOptions::new().create(true).append(true).open(&log).and_then(|mut file| writeln!(file, "{}", &text[at + 4..])); }
         let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
-        // With tools, two scripted scenarios, chosen by a word of the last user message; the stage is the number of
+        // With tools, scripted scenarios chosen by a word of the last user message; the stage is the number of
         // tool results received since that message.
         let body = text.find("\r\n\r\n").map(|at| &text[at + 4..]).unwrap_or("");
         // Keys arrive in alphabetical order: the text of a message comes before its role.
@@ -37,7 +37,14 @@ fn respond(mut stream: TcpStream, started: Instant, log: std::path::PathBuf) {
         let turn = &body[user..];
         let results = turn.matches("\"role\":\"tool\"").count();
         let asked = body[body[..user].rfind("{\"content\":").unwrap_or(0)..user].to_lowercase();
-        let script: Option<(&str, Vec<(&str, &str)>, &str)> = if body.contains("\"tools\":[") && asked.contains("portfolio") {
+        // The first tool on offer: with a required call, it is the only one, the one the user asked for.
+        let offered = body.rfind("\"tools\":[").and_then(|at| body[at..].find("\"name\":\"").map(|name| at + name + 8)).map(|start| body[start..].chars().take_while(|c| *c != '"').collect::<String>()).unwrap_or_default();
+        let script: Option<(&str, Vec<(&str, &str)>, &str)> = if body.contains("\"tools\":[") && asked.contains("heure exacte") {
+            Some(match results {
+                0 => ("", vec![(offered.as_str(), "{}")], ""),
+                _ => ("", vec![], "Voilà l’heure donnée par l’outil."),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("portfolio") {
             Some(match results {
                 0 => ("L’utilisateur veut un projet et un ticket. Je crée le projet, puis le ticket dedans.", vec![("create_project", r#"{"name":"Portfolio","description":"Site personnel","tags":["React"]}"#), ("create_ticket", r#"{"title":"Faire la maquette","project":"Portfolio","priority":"Haute","checklist":["Accueil","Contact"]}"#)], ""),
                 2 => ("", vec![("create_artifact", r#"{"name":"plan.md"}"#)], ""),
@@ -49,7 +56,59 @@ fn respond(mut stream: TcpStream, started: Instant, log: std::path::PathBuf) {
                 1 => ("", vec![("edit_file", r#"{"path":"Mini shell/main.c","find":"return 0;","replace":"return 1;"}"#)], ""),
                 _ => ("", vec![], if turn.contains("Refusé par l’utilisateur") { "Je n’ai rien modifié." } else { "C’est modifié : le programme renvoie 1." }),
             })
+        } else if body.contains("\"tools\":[") && asked.contains("internet") {
+            // A search, then a page whose address nobody gave: the app asks the user before reading it.
+            Some(match results {
+                0 => ("", vec![("web_search", r#"{"query":"rust ownership"}"#)], ""),
+                1 => ("", vec![("read_page", r#"{"url":"https://example.com/"}"#)], ""),
+                _ => ("", vec![], if turn.contains("Example Domain") { "La page parle d’un domaine d’exemple." } else if turn.contains("Refusé par l’utilisateur") { "Je n’ai pas ouvert la page." } else { "Je n’ai pas pu lire la page." }),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("supprime") {
+            Some(match results {
+                0 => ("", vec![("delete_item", r#"{"type":"ticket","name":"Faire la maquette"}"#)], ""),
+                _ => ("", vec![], if turn.contains("Refusé par l’utilisateur") { "Je n’ai rien supprimé." } else { "Le ticket est supprimé." }),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("focus") {
+            Some(match results {
+                0 => ("", vec![("start_focus", r#"{"minutes":15,"project":"Portfolio"}"#), ("open_page", r#"{"page":"focus"}"#)], ""),
+                _ => ("", vec![], "Le minuteur tourne."),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("commande") {
+            Some(match results {
+                0 => ("", vec![("run_command", r#"{"command":"echo bonjour","folder":"Mini shell"}"#)], ""),
+                _ => ("", vec![], if turn.contains("code 0") && turn.contains("bonjour") { "La commande a affiché bonjour." } else { "La commande n’a pas été lancée." }),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("range") {
+            Some(match results {
+                0 => ("", vec![("move_file", r#"{"from":"Mini shell/main.c","to":"Mini shell/src/main.c"}"#)], ""),
+                1 => ("", vec![("delete_file", r#"{"path":"Mini shell/vieux.txt"}"#)], ""),
+                _ => ("", vec![], "C’est rangé."),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("planifie") {
+            // Plan mode: a checklist the user will tick, with a reminder.
+            Some(match results {
+                0 => ("", vec![("create_checklist", r#"{"title":"Rendre le site","steps":["Maquette","Intégration","Mise en ligne"],"remind_date":"demain","remind_time":"18:00"}"#)], ""),
+                _ => ("", vec![], if turn.contains("créée et affichée") { "Voici le plan en trois étapes." } else { "Je n’ai pas pu préparer le plan." }),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("rappelle") {
+            Some(match results {
+                0 => ("", vec![("create_reminder", r#"{"title":"Rendre le site","date":"demain","time":"18h"}"#)], ""),
+                _ => ("", vec![], "Le rappel est programmé."),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("fiche") {
+            // A card and a chart shown in the answer, then a document laid out as a PDF.
+            Some(match results {
+                0 => ("", vec![("show_card", r#"{"title":"Le pipe","text":"Un tube relie deux processus.","items":["pipe() crée deux descripteurs","dup2() les branche"],"kind":"définition"}"#), ("show_chart", r#"{"title":"Notes","type":"barres","labels":["C","Web"],"values":[3.2,2.8],"unit":"/4"}"#)], ""),
+                2 => ("", vec![("create_pdf", r#"{"name":"fiche-pipe.pdf","title":"Le pipe"}"#)], ""),
+                _ => ("", vec![], "La fiche, le graphique et le PDF sont prêts."),
+            })
+        } else if body.contains("\"tools\":[") && asked.contains("illustre") {
+            Some(match results {
+                0 => ("", vec![("find_image", r#"{"query":"rocket launch"}"#)], ""),
+                _ => ("", vec![], if turn.contains("affichée à l’utilisateur") { "Voici une image." } else { "Je n’ai pas trouvé d’image." }),
+            })
         } else if body.contains("\"tools\":[") { None }
+        else if turn.contains("Écris maintenant le contenu complet du document") { Some(("", vec![], "```markdown\n# Le pipe\n\nUn tube relie la sortie d’un processus à l’entrée d’un autre.\n\n- pipe() crée deux descripteurs\n- dup2() les branche\n\n| Appel | Rôle |\n| --- | --- |\n| pipe | créer |\n| dup2 | brancher |\n```\n")) }
         // A file was announced: its content is asked without tools, and comes as a plain answer in a markdown fence.
         else if turn.contains("Écris maintenant le contenu complet du fichier") { Some(("", vec![], "Voici le plan :\n\n```markdown\n# Plan du portfolio\n\n- Maquette\n- Intégration\n```\n")) }
         else { None };

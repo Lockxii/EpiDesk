@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { timerValue,sessionMinutes,restoreTimer,TIMER_LIMIT } from './focus-timing';
 import type { Timer } from './focus-timing';
 import { fontFamily,loadFont } from './fonts';
+import { onAgentAction } from './agent-actions';
 
 type Setter = (change:Workspace|((prev:Workspace)=>Workspace))=>void;
 export type ToastAction = {label:string;run:()=>void};
@@ -55,6 +56,9 @@ export function Store({children}:{children:ReactNode}) {
   useEffect(()=>{const root=document.documentElement,{font,notesFont,density,notesSize,notesWidth}=data.settings;void loadFont(font);if(notesFont!=='same')void loadFont(notesFont);root.style.setProperty('--font-ui',fontFamily(font));root.style.setProperty('--font-notes',notesFont==='same'?fontFamily(font):fontFamily(notesFont));if(font==='poppins')delete root.dataset.font;else root.dataset.font=font;root.dataset.density=density;root.dataset.notesSize=notesSize;root.dataset.notesWidth=notesWidth;},[data.settings.font,data.settings.notesFont,data.settings.density,data.settings.notesSize,data.settings.notesWidth]);
   const restoredTimer=useRef(false);
   const [timer,setTimer]=useState<Timer>(()=>{try{const restored=restoreTimer(JSON.parse(localStorage.getItem('epidesk-focus')||'null'));if(restored){restoredTimer.current=true;return restored;}}catch{/* Invalid interrupted snapshot: start clean. */}return{running:false,endAt:0,remaining:25*60,total:25*60,mode:'focus',projectId:''};});
+  // An agent's tool may start a focus session, unless a timer is already running.
+  const timerNow=useRef(timer);timerNow.current=timer;
+  useEffect(()=>onAgentAction(action=>{if(action.type!=='focus')return undefined;if(timerNow.current.running)return 'Un minuteur tourne déjà : arrête-le avant d’en lancer un autre.';const length=action.minutes*60;setTimer(t=>({...t,mode:'focus',running:true,remaining:length,total:length,endAt:Date.now()+length*1000,projectId:action.projectId}));return '';}),[]);
   useEffect(()=>{if(!ready)return;if(restoredTimer.current){restoredTimer.current=false;return;}setTimer(t=>!t.running&&t.mode==='focus'&&t.remaining===t.total?{...t,remaining:data.settings.focusMinutes*60,total:data.settings.focusMinutes*60}:t);},[data.settings.focusMinutes,ready]);
   // Promethee's sessionTicker uses a monotonic anchor. Intervals repaint; they never own elapsed time.
   const [clock,setClock]=useState(performance.now());

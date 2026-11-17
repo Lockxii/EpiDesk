@@ -1,6 +1,7 @@
 import { useEffect,useMemo,useRef,useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Play,Pause,RotateCcw,Square,Timer,Clock3,Coffee,Plus,Folder,Link2,Check,Trash2,SlidersHorizontal,Flame,Target } from 'lucide-react';
+import { AppMark } from './AppMark';
 import { useStore,useSeconds } from './store';
 import { Button,IconButton,Select,Modal,Field } from './ui';
 import { native,openLink,openFolder,errorText } from './bridge';
@@ -9,7 +10,6 @@ import type { TimerMode } from './focus-timing';
 import './focus-v2.css';
 
 function duration(minutes:number){return minutes>=60?`${Math.floor(minutes/60)} h ${Math.round(minutes%60)?String(Math.round(minutes%60)).padStart(2,'0'):''}`.trim():`${Math.round(minutes)} min`;}
-function applicationMark(name:string){return name.split(/\s+/).map(p=>p[0]).slice(0,2).join('').toUpperCase();}
 
 export function FocusV2(){
   const {data,update,timer,setTimer,finishTimer,toast,activityError}=useStore(),seconds=useSeconds();
@@ -52,7 +52,7 @@ export function FocusV2(){
         <div className="section-head"><h2>Applications</h2><span className={`focus-activity-state ${tracking?'on':''}`}>{!capability.available?'Indisponible':!data.activity.enabled?'Désactivé':tracking?'Suivi actif':data.settings.trackAlways?'Actif':'Pendant les sessions'}</span><button type="button" className={`focus-toggle ${data.activity.enabled?'on':''}`} role="switch" aria-checked={data.activity.enabled} aria-label="Suivi des applications" disabled={!capability.available&&!data.activity.enabled} onClick={()=>data.activity.enabled?update(d=>({...d,activity:{...d.activity,enabled:false}})):setConsent(true)}><span/></button></div>
         {!capability.available&&<p className="focus-capability">{capability.reason}</p>}
         {activityError&&<p className="focus-capability" role="status">{activityError}</p>}
-        {apps.length?<><div className="focus-app-list">{apps.slice(0,5).map((app,index)=><div className="focus-app-row" key={app.name}><span className={`focus-app-mark color-${index%4}`}>{applicationMark(app.name)}</span><div><div className="focus-app-label"><strong>{app.name}</strong><span>{duration(app.seconds/60)}</span></div><div className="focus-app-track"><span style={{width:`${Math.max(1,app.seconds/Math.max(1,tracked)*100)}%`}}/></div></div></div>)}</div><div className="focus-activity-foot"><span>{duration(tracked/60)} aujourd’hui</span><button type="button" className="focus-clear" onClick={()=>update(d=>({...d,activity:{...d.activity,apps:[],day:today}}))}><Trash2 size={13}/>Effacer</button></div></>:<p className="focus-app-hint">{data.activity.enabled?(data.settings.trackAlways?'Les applications apparaîtront ici dès que tu les utilises.':'Lance une session pour suivre tes applications.'):'Active le suivi pour voir le temps passé par application (nom et durée uniquement, sur cet appareil).'}</p>}
+        {apps.length?<><div className="focus-app-list">{apps.slice(0,5).map((app,index)=><div className="focus-app-row" key={app.name}><AppMark name={app.name} index={index}/><div><div className="focus-app-label"><strong>{app.name}</strong><span>{duration(app.seconds/60)}</span></div><div className="focus-app-track"><span style={{width:`${Math.max(1,app.seconds/Math.max(1,tracked)*100)}%`}}/></div></div></div>)}</div><div className="focus-activity-foot"><span>{duration(tracked/60)} aujourd’hui</span><button type="button" className="focus-clear" onClick={()=>update(d=>({...d,activity:{...d.activity,apps:[],day:today}}))}><Trash2 size={13}/>Effacer</button></div></>:<p className="focus-app-hint">{data.activity.enabled?(data.settings.trackAlways?'Les applications apparaîtront ici dès que tu les utilises.':'Lance une session pour suivre tes applications.'):'Active le suivi pour voir le temps passé par application (nom et durée uniquement, sur cet appareil).'}</p>}
       </section><section className="panel focus-links"><div className="section-head"><h2>À portée de main</h2><IconButton label="Ajouter un lien" onClick={()=>setAddLink(true)}><Plus size={17}/></IconButton></div><div className="focus-link-list">{project?.folder&&<button type="button" onClick={()=>run(openFolder(project.folder))}><span><Folder size={17}/></span><strong>{project.name}</strong><small>Dossier</small></button>}{project?.repo&&<button type="button" onClick={()=>run(openLink(project.repo))}><span><Link2 size={17}/></span><strong>Dépôt du projet</strong></button>}{[...data.resources.filter(resource=>resource.pinned),...data.resources.filter(resource=>!resource.pinned)].slice(0,5).map(resource=><button type="button" key={resource.id} onClick={()=>run(openLink(resource.url))}><span><Link2 size={16}/></span><strong>{resource.name}</strong></button>)}</div></section></div>
     </div>
     <div className="focus-bottom"><section className="panel focus-week">

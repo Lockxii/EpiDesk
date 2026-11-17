@@ -1,6 +1,6 @@
 [package]
 name = "epidesk"
-version = "1.4.0"
+version = "1.7.1"
 description = "Ton espace pour construire la suite."
 authors = ["EpiDesk"]
 edition = "2021"

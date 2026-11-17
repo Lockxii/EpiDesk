@@ -6,7 +6,29 @@ const tags=new Set(['P','DIV','BR','STRONG','B','EM','I','U','S','H1','H2','H3',
 const aliases:Record<string,string>={STRIKE:'S',DEL:'S'};
 const blocked=new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG','MATH','FORM','INPUT','BUTTON','TEXTAREA','VIDEO','AUDIO','LINK','META','BASE']);
 export const NOTE_LIMIT=8_000_000;
+/** Yellow of the first highlights, stored as <mark>: still read, still kept. */
 export const HIGHLIGHT='#ffe08a';
+export type Swatch={value:string;name:string};
+// Text colours: mid tones, readable on the dark and on the light theme. Highlights are translucent, so the text keeps the theme's colour over them.
+export const TEXT_COLORS:Swatch[]=[{value:'rgb(229, 72, 77)',name:'Rouge'},{value:'rgb(232, 113, 10)',name:'Orange'},{value:'rgb(202, 138, 4)',name:'Ambre'},{value:'rgb(47, 158, 68)',name:'Vert'},{value:'rgb(12, 148, 136)',name:'Turquoise'},{value:'rgb(59, 111, 245)',name:'Bleu'},{value:'rgb(139, 92, 246)',name:'Violet'},{value:'rgb(214, 64, 159)',name:'Rose'},{value:'rgb(134, 142, 150)',name:'Gris'}];
+export const HIGHLIGHT_COLORS:Swatch[]=[{value:'rgba(250, 204, 21, 0.42)',name:'Jaune'},{value:'rgba(251, 146, 60, 0.42)',name:'Orange'},{value:'rgba(248, 113, 113, 0.4)',name:'Rouge'},{value:'rgba(244, 114, 182, 0.4)',name:'Rose'},{value:'rgba(167, 139, 250, 0.42)',name:'Violet'},{value:'rgba(96, 165, 250, 0.42)',name:'Bleu'},{value:'rgba(45, 212, 191, 0.4)',name:'Turquoise'},{value:'rgba(74, 222, 128, 0.4)',name:'Vert'},{value:'rgba(148, 163, 184, 0.42)',name:'Gris'}];
+/** A colour a note may keep: hex, or rgb()/rgba() with plain numbers. Anything else (names, var(), url(), expressions) gives ''. */
+export function noteColor(value:string){
+  const v=value.trim().toLowerCase();if(v.length>40)return '';
+  if(/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(v))return v;
+  const rgb=/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(0|1|0?\.\d{1,4}|1\.0+)\s*)?\)$/.exec(v);
+  return rgb&&rgb.slice(1,4).every(n=>Number(n)<=255)?v:'';
+}
+/** Text colour and highlight of a `style` attribute; every other property is dropped. */
+export function noteColors(style:string):{color?:string;background?:string}{
+  const found:{color?:string;background?:string}={};
+  for(const part of style.slice(0,2000).split(';')){const at=part.indexOf(':');if(at<0)continue;const name=part.slice(0,at).trim().toLowerCase(),value=noteColor(part.slice(at+1).replace(/!important\s*$/i,''));
+    if(!value)continue;if(name==='color')found.color=value;else if(name==='background-color'||name==='background')found.background=value;}
+  return found;
+}
+/** Same colour, whatever the spacing or the way the alpha is written (".4", "0.4"). */
+export const sameColor=(a:string,b:string)=>{const parts=(v:string)=>(v.match(/\d*\.?\d+/g)||[]).map(Number).join(',');return !!a&&!!b&&(a.startsWith('#')||b.startsWith('#')?a.toLowerCase()===b.toLowerCase():parts(a)===parts(b)&&a.startsWith('rgba')===b.startsWith('rgba'));};
+const INLINE=new Set(['SPAN','STRONG','B','EM','I','U','S','MARK','CODE','A']);
 const safeHref=(value:string)=>{const href=value.trim();return /^(https?:\/\/|mailto:)[^\s<>"']+$/i.test(href)?href:'';};
 export function plainNoteHtml(value:string){const node=document.createElement('div');node.textContent=value;return node.innerHTML.replace(/\r?\n/g,'<br>');}
 export function cleanNoteHtml(value:string):string{
@@ -22,26 +44,33 @@ export function cleanNoteHtml(value:string):string{
       if(src.length>750_000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(src))return null;
       const img=document.createElement('img');img.src=src;img.alt=(node.getAttribute('alt')||'Image').slice(0,160);img.loading='lazy';img.decoding='async';return img;
     }
-    if(node.tagName==='FONT'||node.tagName==='SPAN'&&(node.hasAttribute('data-font')||node.hasAttribute('data-size'))){
+    // Only the text colour and the highlight survive from `style`, and only on inline elements. The first yellow highlight still becomes <mark>.
+    const style=node.getAttribute('style')||'',highlight=/background(?:-color)?\s*:\s*(?:rgb\(255,\s*224,\s*138\)|#ffe08a|rgb\(255,\s*255,\s*0\)|yellow)\s*(?:;|$)/i.test(style);
+    const colors=noteColors(style);if(node.tagName==='FONT'&&!colors.color)colors.color=noteColor(node.getAttribute('color')||'')||undefined;
+    if(highlight)delete colors.background;
+    const paint=(el:HTMLElement)=>{if(colors.color)el.style.setProperty('color',colors.color);if(colors.background)el.style.setProperty('background-color',colors.background);};
+    const marked=(result:Node)=>{if(!highlight)return result;const mark=document.createElement('mark');mark.appendChild(result);return mark;};
+    if(node.tagName==='FONT'||node.tagName==='SPAN'){
       const font=node.tagName==='FONT'?fontByFace(node.getAttribute('face')||''):fontChoices.find(item=>item.id===node.getAttribute('data-font'));
       const size=node.getAttribute(node.tagName==='FONT'?'size':'data-size')||'';
       const span=document.createElement('span');
       if(font){span.setAttribute('data-font',font.id);span.style.fontFamily=font.family;}
       if(/^[1-7]$/.test(size)&&size!=='3')span.setAttribute('data-size',size);
+      paint(span);
       const holder:Node=span.attributes.length?span:document.createDocumentFragment();
-      node.childNodes.forEach(child=>{const safe=clean(child);if(safe)holder.appendChild(safe);});return holder;
+      node.childNodes.forEach(child=>{const safe=clean(child);if(safe)holder.appendChild(safe);});return marked(holder);
     }
     const tag=aliases[node.tagName]||node.tagName,href=tag==='A'?safeHref(node.getAttribute('href')||''):'';
-    const highlight=/background-color\s*:\s*(?:rgb\(255,\s*224,\s*138\)|#ffe08a|rgb\(255,\s*255,\s*0\)|yellow)/i.test(node.getAttribute('style')||'');
     const keep=tags.has(tag)&&(tag!=='A'||!!href);
     const result=keep?document.createElement(tag.toLowerCase()):document.createDocumentFragment();
-    if(result instanceof Element){
+    if(result instanceof HTMLElement){
       if(tag==='A'){result.setAttribute('href',href);result.setAttribute('rel','noopener noreferrer');}
       if(tag==='UL'&&node.hasAttribute('data-checklist'))result.setAttribute('data-checklist','');
       if(tag==='LI'&&node.getAttribute('data-checked')==='true')result.setAttribute('data-checked','true');
+      if(INLINE.has(tag))paint(result);
     }
     node.childNodes.forEach(child=>{const safe=clean(child);if(safe)result.appendChild(safe);});
-    if(highlight&&tag!=='MARK'){const mark=document.createElement('mark');mark.appendChild(result);return mark;}return result;
+    return tag==='MARK'?result:marked(result);
   };
   const result=document.createElement('div');parsed.content.childNodes.forEach(child=>{const safe=clean(child);if(safe)result.appendChild(safe);});
   result.querySelectorAll('p:empty').forEach(p=>p.remove());return result.innerHTML;
