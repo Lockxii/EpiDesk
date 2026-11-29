@@ -4,6 +4,12 @@ Application personnelle de bureau, en français, indépendante d’Epitech. Wind
 
 ## Ouvrir
 
+- **Docker (Linux x86_64 ou Docker Desktop) :** lance la commande ci-dessous, puis ouvre [EpiDesk dans ton navigateur](http://127.0.0.1:5800). La fenêtre de l’application de bureau s’exécute dans le conteneur. Le volume `epidesk-data` conserve tes projets, notes et réglages quand tu recrées le conteneur. Les fichiers et les applications visibles par EpiDesk sont ceux du conteneur.
+
+```sh
+docker run -d --pull=always --name epidesk --shm-size=256m -p 127.0.0.1:5800:5800 -v epidesk-data:/config lockxiiii/epidesk:1.9.2
+```
+
 - **Windows :** double-cliquer `EpiDesk.exe`. Aucun terminal, Node.js ou Rust n’est nécessaire. WebView2 est requis et présent sur les Windows récents ; l’installateur Windows fourni sait installer le runtime s’il manque.
 - **Kubuntu :** ouvrir le paquet `.deb` puis installer. EpiDesk apparaît dans le menu des applications. Si le gestionnaire de paquets ne s’ouvre pas : `sudo apt install ./EpiDesk_1.3.0_amd64.deb`.
 - **AppImage :** alternative autonome plus volumineuse ; rendre le fichier exécutable, puis l’ouvrir. Voir `docs/LINUX.md`.
@@ -132,7 +138,7 @@ npm ci && npm run build
 mkdir -p delivery
 docker run --rm --platform linux/amd64 \
   -v "$PWD:/app" -v epidesk-build:/build-target \
-  -v "$PWD/delivery:/delivery" lockxiiii/epidesk:1.9.2 scripts/build-linux.sh
+  -v "$PWD/delivery:/delivery" lockxiiii/epidesk:1.9.2-builder scripts/build-linux.sh
 ```
 
 Le script dépose le paquet Debian, l’AppImage et le binaire dans `delivery/`. [Image sur Docker Hub](https://hub.docker.com/r/lockxiiii/epidesk)
