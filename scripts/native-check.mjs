@@ -529,9 +529,9 @@ try {
       await expect(answers.last().locator('.agent-markdown')).toContainText('Voilà l’heure donnée par l’outil.', { timeout: 30000 });
       await expect.poll(() => workspace().conversations[0].messages.length, { timeout: 15000 }).toBe(before + 2);
       const [first, second] = requests().slice(-2);
-      // First request: the asked tool alone, a call required, and the request without its "/tool" prefix but with the ticket.
+      // The model must read the explicit instruction as well as receive the required-tool grammar.
       expect([first.tool_choice, first.tools.map(tool => tool.function.name).join()]).toEqual(['required', 'get_time']);
-      expect(first.messages.at(-1).content).toMatch(/^donne l’heure exacte pour @Faire la maquette\n\n--- Contexte EpiDesk partagé ---\nTicket : Faire la maquette \[À faire\] · priorité haute · projet Portfolio\nSous-tâches :\n- \[ \] Accueil\n- \[ \] Contact$/);
+      expect(first.messages.at(-1).content).toMatch(/^Appelle d’abord l’outil get_time avant de répondre à cette demande\.\n\ndonne l’heure exacte pour @Faire la maquette\n\n--- Contexte EpiDesk partagé ---\nTicket : Faire la maquette \[À faire\] · priorité haute · projet Portfolio\nSous-tâches :\n- \[ \] Accueil\n- \[ \] Contact$/);
       // Then everything is back: all the tools, no requirement, and the result of the call.
       expect([second.tool_choice, second.tools.length]).toEqual([undefined, 49]);
       expect(second.messages.at(-1)).toMatchObject({ role: 'tool' });

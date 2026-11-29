@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { focusExperience } from './focus-timing';
 import { Plus,Play,Check,FolderKanban,Ticket,Clock3,GraduationCap,CalendarDays,ArrowUpRight } from 'lucide-react';
 import { useStore } from './store';
 import { localDate,readableDate,projectProgress,weekFocus,ticketDone } from './model';
@@ -12,7 +13,7 @@ export function DashboardV2({navigate,edit,openProject}:{navigate:(page:Page)=>v
   const open=useMemo(()=>data.tickets.filter(t=>!ticketDone(t,data)),[data.tickets,data.board]);
   const tasks=useMemo(()=>[...open].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')).slice(0,5),[open]);
   const next=useMemo(()=>[...data.events.filter(e=>e.date>=today).map(e=>({id:e.id,title:e.title,date:e.date,detail:e.time})),...data.projects.filter(p=>p.due>=today&&p.status!=='done').map(p=>({id:p.id,title:p.name,date:p.due,detail:'Projet'}))].sort((a,b)=>a.date.localeCompare(b.date)||a.detail.localeCompare(b.detail)).slice(0,4),[data.events,data.projects,today]);
-  const focusXp=useMemo(()=>data.sessions.reduce((s,x)=>s+x.minutes*2,0),[data.sessions]);
+  const focusXp=useMemo(()=>focusExperience(data.sessions),[data.sessions]);
   const xp=(data.tickets.length-open.length)*20+data.projects.filter(p=>p.status==='done').length*100+focusXp+(data.profile.name?25:0);
   const projects=useMemo(()=>[...data.projects.filter(p=>p.status==='active'),...data.projects.filter(p=>p.status==='idea')].slice(0,3).map(p=>({project:p,progress:projectProgress(p.id,data.tickets,data)})),[data.projects,data.tickets,data.board]),name=data.profile.name.split(' ')[0],show=data.settings.dashboard;
   const projectNames=useMemo(()=>new Map(data.projects.map(p=>[p.id,p.name])),[data.projects]);

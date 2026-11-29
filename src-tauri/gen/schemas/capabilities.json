@@ -1,1 +1,1 @@
-{"main":{"identifier":"main","description":"Fenêtre locale EpiDesk","local":true,"windows":["main"],"permissions":["core:default","core:window:allow-destroy"]}}
+{"focus-widget":{"identifier":"focus-widget","description":"Widget local de focus : échanges avec la fenêtre principale","local":true,"windows":["focus-widget"],"permissions":["core:event:default"]},"main":{"identifier":"main","description":"Fenêtre locale EpiDesk","local":true,"windows":["main"],"permissions":["core:default","core:window:allow-destroy"]}}

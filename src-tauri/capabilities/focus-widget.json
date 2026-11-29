@@ -1,0 +1,1 @@
+{"identifier":"focus-widget","description":"Widget local de focus : échanges avec la fenêtre principale","windows":["focus-widget"],"permissions":["core:event:default"]}

@@ -1,3 +1,83 @@
+# EpiDesk 1.9.2 — options du chat rapide sur une ligne
+
+Correction du 20 novembre 2026, sur une capture de l’utilisateur montrant le chat rapide avec le curseur de réflexion passé sur une seconde ligne : « sur une ligne stp le mode yolo etc ».
+
+- Dans le chat rapide étroit (404 px utiles), l’agent, le projet, le mode et le curseur de réflexion tiennent sur une ligne. Le curseur y garde sa glissière (60 px) sans le nom du niveau, repris dans son infobulle ; quand un projet est joint, les pastilles de l’agent et du projet perdent leur flèche ; la pastille du mode « Accepter les modifications » affiche « Modifs ». Le menu des modes s’ouvre au-dessus du champ, sur la largeur du panneau.
+- Mesuré dans le navigateur à l’échelle de l’écran de l’utilisateur (1 440 × 900 à 150 %), pour Yolo, Demander, Modifs, avec et sans projet joint, menu ouvert : tous les éléments à la même hauteur, aucun débordement, aucun libellé coupé. Seul un nom d’agent très long (« Assistant de révision ») est abrégé, comme avant.
+- **89 tests unitaires**. **80 tests UI** sur le dist final : 79 réussis, 1 sauté. Le test du menu des modes vérifie maintenant, dans le chat rapide, la ligne unique, l’absence de débordement et de libellé coupé pour trois modes avec un projet joint, l’infobulle du curseur, et le retour du nom du niveau quand le chat est agrandi.
+- Rust : aucun changement ; tests Rust non relancés.
+- **Mise en place** : l’exécutable 1.9.2 (8 670 208 octets, SHA-256 `42005676705d7041913175dce94cd95efa0c548020983d9d9b9258e842a97fd0`, identique au build `target/release`, compilé en priorité basse) remplace `EpiDesk.exe`. L’exécutable 1.9.1 est gardé dans `Ancienne version 1.9.1`. Captures dans `Captures 1.9.2`. Aucune fenêtre EpiDesk n’était ouverte ; l’app n’a pas été lancée.
+
+Non vérifié : la vraie fenêtre (ni la 1.9.1 ni la 1.9.2 n’y ont été essayées par moi).
+
+# EpiDesk 1.9.1 — nouvelle coque, second essai
+
+Version du 20 novembre 2026. Après le rejet du premier essai (voir 1.9.0 ci-dessous), l’utilisateur a vu les captures du second, prises à l’échelle de son écran, et a répondu « oui c pas dégueu » : c’est celui-ci qui est installé.
+
+- Trois niveaux de teinte en thème sombre, redéfinis dans `shell-v5.css` : le cadre presque noir (`--frame` #0d0e10), la page en feuille anthracite (`--bg` #17181c) et les cartes un cran au-dessus (`--surface` #1e1f24, `--surface2` #25272d, `--surface3` #2e3037). Le reste de la coque est celui de la 1.9.0 : menu sans fond ni bord, une pastille par page, barre du haut avec la recherche centrée, feuille aux coins arrondis. Thème clair inchangé (cadre gris clair, feuille blanche).
+- Comme `--bg` et `--surface` servent partout, toutes les pages ont été revues en capture à 1 440 × 900 à 150 % : Accueil, Projets, Tickets, Agenda, Rappels, Notes, Agents (conversation avec checklist, fiche, cartes, graphique ; menu des modes), Focus, Progression, Paramètres, chat rapide, fenêtre de création d’un ticket, palette de recherche, menu réduit. Aucune zone restée à l’ancienne teinte n’a été relevée.
+- **89 tests unitaires**. **80 tests UI** sur le dist final : 79 réussis, 1 sauté (sources servies seulement par le serveur de développement).
+- Rust : aucun changement ; tests Rust non relancés.
+- **Mise en place** : l’exécutable 1.9.1 (8 670 208 octets, SHA-256 `c17fa8d2a2609427c5f0841b7639c59dfb40aa92bd3f95de6e998ed4f11dccbe`, identique au build `target/release`, compilé en priorité basse) remplace `EpiDesk.exe`. L’exécutable 1.8.2 est gardé dans `Ancienne version 1.8.2`. Captures dans `Captures 1.9.1`.
+
+Non vérifié :
+- la vraie fenêtre : l’app de bureau n’a pas été lancée pour cette version. La coque n’est que du style et du balisage, vérifiés dans le navigateur ; le widget de focus (fenêtre et styles à part) n’a pas été revu ;
+- à 720 px de haut en densité confortable, le bas du menu (profil) demande de faire défiler la sidebar.
+
+# EpiDesk 1.9.0 — nouvelle coque
+
+**Retirée le jour même.** Devant les captures, l’utilisateur a répondu « oula c moche comme ça ». `EpiDesk.exe` est revenu à la 1.8.2 (même empreinte `d20751da…`). Deux causes relevées : le cadre et le panneau étaient presque de la même teinte, si bien que le panneau ne se voyait que par son trait, avec des cartes elles-mêmes cerclées à l’intérieur ; et les captures montrées étaient prises à 2 160 pixels CSS de large, alors que son écran (2 560 × 1 600 à 150 %) en affiche environ 1 440 : l’app y paraissait petite et perdue dans le noir. Le second essai est devenu la 1.9.1, décrite au-dessus. Ce qui suit décrit le premier essai ; ses captures (`Captures 1.9.0`) ont été retirées.
+
+Version du 20 novembre 2026. Demande de l’utilisateur, avec la capture d’une autre application (cadre de fenêtre sombre, panneaux arrondis posés dedans) : « on peut donner ce style-là à la sidebar un peu ? même l’app en général ? en gardant tout bien en sombre en mode sombre ».
+
+- Le fond de l’app devient un cadre sombre (`--frame`, plus sombre que la page). La sidebar n’a plus ni fond ni bord ; ses pages sont des pastilles, celle en cours éclaircie, sans la barre à gauche ; un titre « Outils » remplace le trait entre les deux groupes. Une barre au-dessus de la page tient le bouton du menu, la recherche centrée (« Rechercher ou créer… », Ctrl K) et le thème. La page est dans un panneau arrondi (`.content-panel`), qui suit le réglage des coins. En thème clair : cadre gris clair, panneau blanc.
+- Le panneau porte le fond et le bord, pas `.main-content` : ce dernier est animé à chaque changement de page et le panneau aurait clignoté. Un test vérifie que le panneau n’a aucune animation.
+- Fait par-dessus les versions 1.8.0 à 1.8.2 d’une autre session, trouvées non committées dans le dépôt : rien n’en a été retiré. `Nouveautes.md`, `Bien demarrer.html` et `Fichiers.json`, restés à la 1.7.1, sont remis à jour.
+- **89 tests unitaires** (inchangés). **80 tests UI** sur le dist final : 79 réussis, 1 sauté (sources servies seulement par le serveur de développement). Un nouveau test pour la coque : cadre plus sombre que le panneau et rien de clair en mode sombre, sidebar sans fond ni bord, panneau arrondi qui rogne son contenu, page en cours en pastille, recherche centrée dans la barre et qui ouvre la palette, panneau immobile au changement de page, menu réduit, thème clair, fenêtre de 1 000 px sans débordement. Les tests de pleine page (Agents aux trois densités jusqu’à 2 400 px, Notes jusqu’à 2 160 px) mesurent maintenant par rapport au panneau : la page le remplit au pixel près, et le panneau va du menu jusqu’à 10 px des bords de la fenêtre.
+- Rust : aucun changement ; les tests Rust n’ont pas été relancés.
+- **Captures** relues avec les réglages de l’utilisateur (densité confortable, coins ronds, 2 160 px) : Accueil, Tickets, Agents, Notes, Rappels, Focus, Paramètres avec le chat rapide, menu réduit, thème clair à 1 400 px, fenêtre de 1 100 × 720. Dossier `Captures 1.9.0`, avec une capture d’avant pour comparer.
+- **Mise en place** : l’exécutable 1.9.0 (8 670 208 octets, SHA-256 `c1bc21e7dbf857cdfdf4f17dcdfd8d770932304ff9c18854f5de16a994b67b31`, identique au build `target/release`, compilé en priorité basse) remplace `EpiDesk.exe`. L’exécutable 1.8.2 est gardé dans `Ancienne version 1.8.2`. Aucune fenêtre EpiDesk n’était ouverte ; l’app n’a pas été lancée.
+
+Non vérifié :
+- la vraie fenêtre : aucun lancement de l’app de bureau pour cette version (ni l’exécutable final, ni le build de développement). La coque n’est que du style et du balisage, vérifiés dans le navigateur ; le widget de focus, qui a sa propre fenêtre et ses propres styles, n’a pas été revu ;
+- à 720 px de haut en densité confortable, le bas du menu (profil) demande de faire défiler la sidebar ;
+- le vrai modèle Bonsai n’est pas concerné par cette version.
+
+# EpiDesk 1.8.2 — chronomètre, bulle et suivi des applications
+
+Sur Windows à 150 %, le profil isolé a démarré à 00:00. Après déplacement, la bulle de 46 × 46 s’est rangée sur le bord et a rendu la capsule au même point. Le panneau a affiché l’application au premier plan et une durée positive. Le bouton Terminer a clôturé une session en pause à 02:31. Le fichier du profil contient une session de 2,51 minutes et une application comptabilisée. Le passage entre deux applications a été testé avec une sonde simulée ; le contrôle manuel a pris fin après la première application.
+
+La fenêtre s’affiche après le premier état du chrono et Windows ajuste taille et position ensemble. Les mises à jour du widget envoient uniquement les secondes lorsque les autres champs restent identiques. L’échantillonnage d’activité utilise une attente native de trois secondes et les sauvegardes intermédiaires sont espacées de trente secondes.
+
+Validation sur la version de production : 89 tests unitaires réussis, 78 tests UI réussis et un sauté ; 49 tests Rust réussis et quatre ignorés. Le binaire portable installé a l’empreinte SHA-256 `d20751dabd39fa45a97d3402d439cf075b64413f3ba958d60c6845e09f14cfbb`. L’installation sur disque a préservé le processus ouvert ; le prochain lancement normal utilisera la 1.8.2.
+
+# EpiDesk 1.8.1 — widget de focus
+
+Le 17 novembre 2026, sur Windows à 150 %, un glisser depuis les chiffres a déplacé la capsule de 84 pixels à gauche et 23 vers le bas. Le panneau de 340 × 420 unités logiques s’est ouvert puis la capsule de 218 × 42 est revenue exactement au point choisi. La région de déplacement Tauri essayée initialement laissait la fenêtre immobile sur ce PC. Le bandeau capture désormais le pointeur et la commande `drag_focus_widget` déplace uniquement sa propre fenêtre à partir du curseur physique. Les tests Edge couvrent aussi le coin inférieur gauche, le format 25:00 et les animations réduites.
+
+La compilation de production et les 88 tests unitaires ont réussi. Les suites comptent 76 tests UI réussis et un sauté, ainsi que 48 tests Rust réussis et trois ignorés. La version portable installée a l’empreinte SHA-256 `fcf8f5da47a832e8a4edd55156c88c08d0190a9eacd1a198452c177145668999`. La fenêtre EpiDesk répond après relance. La version précédente se trouve dans `Ancienne version 1.8.0`.
+
+# EpiDesk 1.8.0 — notes, focus et rappels
+
+Version du 17 novembre 2026, installée et relancée sur le PC.
+
+- Notes et Agents : séparateur redimensionnable à la souris et au clavier, largeur mémorisée. Checklists de notes utilisables à la souris et au clavier, nouvelle ligne décochée, nettoyage HTML et historique conservés. Couleur de texte et surlignage libres avec ColorPicker, opacité du surlignage réglable.
+- Widget natif compact/développé, déplaçable et toujours visible : logo, temps synchronisé, pause/reprise/arrêt, tâches partagées avec Rappels, applications et XP. Un seul Store dans la fenêtre principale ; les secondes sont transmises au widget sans sauvegarde de l’espace à chaque tick. Commandes natives du widget limitées au redimensionnement et à la fermeture, messages validés avant exécution.
+- XP : 2 par minute active, bonus cumulés de 15/25/40 aux paliers 25/50/90 minutes, proposition d’une extension de 15 minutes avec 10 XP bonus supplémentaires ; aucune double attribution après rechargement. Anciens totaux préservés. Les cinq effets sonores de la copie personnelle sont remplacés dans la version publique par des signaux de synthèse, soumis au même réglage de son.
+- Applications : périodes aujourd’hui/7/30 jours, historique quotidien, recherche, durées et pourcentages, option de suivi hors focus. Rappels : recherche, filtres statut/projet, report rapide avec annulation et étapes de checklist.
+- Validation : `npm run build`, **88 tests unitaires**, **75 tests UI réussis et 1 sauté**, **45 tests Rust réussis et 3 ignorés**. Tests UI sur le dist : couleurs/checklists/redimensionnement, rappels et activité, pause et sauvegarde des tâches, fin de session et extension avec XP exacts.
+- Vérification native manuelle via CUA, dans l’espace de développement isolé : ouverture du widget compact, développement, ajout/validation/suppression d’une tâche avec annulation disponible, lancement du focus, décompte observé, pause synchronisée avec la fenêtre principale (24:43 stable), arrêt et réouverture compacte. Le lancement automatisé caché avec port CDP avait été refusé par l’approbation automatique (« blocked by policy ») ; il a été remplacé par cette ouverture normale sans port de débogage. Pas de passe CDP revendiquée.
+- Release : **8 640 512 octets**, SHA-256 `6f77893f58f690a21c346edb355a23b6e2c69265f9fd2baf010d5f9d196cd850`. Fermeture normale de l’ancienne app, copie vérifiée vers `Desktop/EpiDesk/EpiDesk.exe`, relance répondante (PID observé 27812). Ancien binaire gardé dans `Ancienne version 1.7.1 (avant widget)`. Copie livrable : `outputs/EpiDesk-1.8.0.exe` dans le dossier de ce chat. Données réelles non modifiées manuellement.
+
+# Correctif du chat — 17 novembre 2026
+
+- `/outil` était retiré du message sans être traduit en instruction pour le modèle. Avec `tool_choice: required`, Bonsai pouvait choisir une réponse ordinaire, puis continuer à écrire parce que la grammaire exigeait encore un appel d’outil. Reproduction avec le vrai Bonsai 2 9B Q2_0 et la réflexion maximale : plus de 10 000 caractères et des conclusions répétées après 50 secondes, sans appel, avant interruption de l’essai.
+- Le message envoyé dit désormais explicitement d’appeler l’outil demandé avant de répondre. L’historique affiché garde le texte original. La boucle refuse aussi une réponse sans l’outil imposé ou un autre appel à sa place. Les consignes distinguent une demande d’idées d’une création dans EpiDesk ; les données de l’espace ne doivent servir que si elles sont pertinentes.
+- Avec le même moteur déjà chargé et les mêmes paramètres, trois graines distinctes (42, 43, 44) renvoient bien `web_search` en 1,9 à 2,3 secondes après correction. Ces appels HTTP n’exécutent aucune action dans les données de l’utilisateur. La répétition complète de la capture n’est pas garantie à chaque génération : les réponses du modèle varient.
+- Validation : **86 tests unitaires réussis**, dont le cycle complet d’un outil imposé, la conservation du contexte cité et le refus d’une réponse incompatible ; **68 tests UI réussis, 1 sauté** (sources servies seulement en développement) ; `npm run build` ; build natif de développement et **phase `native-cycle.ps1 -Phase tools` réussis**, avec contrôle de l’instruction explicite reçue par le moteur simulé.
+- La passe standard `native-cycle.ps1 -Real` est refusée par son contrôle de mémoire vidéo (4 026 Mo libres, 5 500 exigés). Les essais Bonsai ci-dessus réutilisent le moteur réel déjà chargé sans lancer un second modèle. Pas de changement Rust, de réglage d’échantillonnage ni de modification des données réelles.
+- Exécutable final 1.7.1 compilé : **8 412 160 octets**, SHA-256 `9b3677bfff94f34407fd49b8b8d44061f37a639c948d31f4a07f5a09d5b7bd36`. Copie vérifiée dans `EpiDesk-corrige.exe`. À la demande de l’utilisateur, fermeture normale (sauvegarde par le gestionnaire de fermeture), remplacement de `Desktop\EpiDesk\EpiDesk.exe`, hash vérifié et relance : fenêtre EpiDesk répondante, PID 16988. Ancien exécutable gardé dans `Desktop\EpiDesk\Ancienne version 1.7.1 (avant correctif chat)\EpiDesk.exe`.
+
 # EpiDesk 1.7.1 — validation
 
 Correction du 17 novembre 2026, sur une remarque de l’utilisateur devant le sélecteur de la 1.7.0 : « moche comme sélecteur de mode », et « pour les permissions je pensais aux mêmes permissions que Claude ou GPT ». Puis, pendant le travail : « me dérange pas je joue ».

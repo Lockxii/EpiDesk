@@ -1,4 +1,4 @@
-# EpiDesk 1.7.1
+# EpiDesk 1.9.2
 
 Application personnelle de bureau, en français, indépendante d’Epitech. Windows x64 et Kubuntu x64. Aucun compte requis pour l’organisation locale.
 
@@ -23,6 +23,8 @@ Accueil, profil modifiable, projets avec dossier et dépôt Git, calendrier jour
 **Agenda :** vues jour, semaine et mois, choix direct de date, déplacement et redimensionnement des événements. Glisser dans la grille pour créer un créneau ; zoom horaire, couleurs, répétition (chaque jour, semaine, deux semaines ou mois, un an au plus) et suppression d’une série entière. Import de fichiers `.ics` (événements simples et récurrents, heures UTC converties, doublons ignorés, annulable) et export iCalendar. Échap annule un déplacement en cours.
 
 **Notes :** page en pleine largeur, bord à bord (liste à gauche, éditeur sur le reste, colonne de texte à largeur de lecture). Gras, italique, soulignement, couleur du texte et surlignage (neuf couleurs chacun, lisibles dans les deux thèmes, « Par défaut » et « Aucun » pour les retirer), effacement de la mise en forme, titres et listes ; images par collage ou sélection de fichier. Les images sont compressées localement et, dans l’app de bureau, enregistrées comme fichiers à côté des données. Étiquettes avec filtre, export Markdown ou page web autonome, impression/PDF. Sauvegarde automatique après une courte pause et avant fermeture. Les anciennes notes restent lisibles.
+
+**Coque :** un cadre presque noir tient le menu et une barre avec la recherche au milieu (Ctrl K), le bouton qui réduit le menu et le thème ; la page est une feuille anthracite aux coins arrondis, posée dans ce cadre, et les cartes sont un cran plus claires que la feuille. Le menu n’a pas de fond ni de bord : chaque page y est une pastille, celle en cours éclaircie. En thème clair, cadre gris clair et panneau blanc. Agents et Notes remplissent le panneau en entier.
 
 **Interface :** icônes de projets détectées dans le titre puis les technologies, avec choix manuel possible. Formulaires compacts, menus hors des zones de clipping, défilement sans barres visibles, transitions respectant la réduction des animations.
 
@@ -120,6 +122,20 @@ npm run package -- --bundles nsis
 ```
 
 Tests UI : `npm exec playwright -- test --config=playwright.prod.config.ts`. Vérification de l’app de bureau elle-même (images en fichiers, sauvegardes, moteur local simulé, arrêt du moteur) : voir l’en-tête de `scripts/native-check.mjs`. Ils utilisent Edge headless sous Windows et des profils isolés. Adapter le champ `channel` pour un autre navigateur. Les connecteurs sont testés avec un serveur HTTP local simulé ; les fournisseurs payants nécessitent tes propres identifiants pour être vérifiés en direct.
+
+## Image Docker de compilation Linux
+
+L’image contient les outils pour construire les paquets de bureau Linux x86_64. Depuis la racine du dépôt, dans un terminal Bash avec Node.js et Docker installés :
+
+```bash
+npm ci && npm run build
+mkdir -p delivery
+docker run --rm --platform linux/amd64 \
+  -v "$PWD:/app" -v epidesk-build:/build-target \
+  -v "$PWD/delivery:/delivery" lockxiiii/epidesk:1.9.2 scripts/build-linux.sh
+```
+
+Le script dépose le paquet Debian, l’AppImage et le binaire dans `delivery/`. [Image sur Docker Hub](https://hub.docker.com/r/lockxiiii/epidesk)
 
 ## Identité et crédits
 

@@ -319,8 +319,9 @@ test('an agent’s reasoning and actions are shown; the agent, a project and the
   await expect(page.locator('.agent-chat-head')).toContainText('Bonsai');
   // The page is the conversation: no heading, tabs or shortcuts above it, and it fills the content area.
   await expect(page.locator('.agents-page .page-head, .agent-tabs, .agent-web-shortcuts')).toHaveCount(0);
-  const studio = (await page.locator('.agent-studio').boundingBox())!, viewport = page.viewportSize()!;
-  expect([Math.round(studio.y), Math.round(studio.height)]).toEqual([0, viewport.height]);
+  // The conversation fills the page's panel from top to bottom (the panel's own line apart).
+  const studio = (await page.locator('.agent-studio').boundingBox())!, frame = (await page.locator('.content-panel').boundingBox())!;
+  expect([Math.round(studio.y - frame.y), Math.round(frame.height - studio.height)]).toEqual([1, 2]);
   // The quick chat can take most of the window, and remembers it.
   await page.keyboard.press('Control+j');
   const panel = page.getByRole('dialog', { name: 'Chat rapide' });
@@ -457,8 +458,9 @@ for (const [density, width] of [['compact', 1100], ['normal', 1400], ['comfortab
   await page.getByRole('navigation', { name: 'Outils' }).getByRole('button', { name: 'Agents', exact: true }).click();
   await expect(page.locator('.agent-studio')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-density', density);
-  // Edge to edge, once the page has slid in and the sidebar has its width: no gap after the sidebar, none at the top, the right or the bottom.
-  await expect.poll(async () => { const side = (await page.locator('.sidebar').boundingBox())!, studio = (await page.locator('.agent-studio').boundingBox())!; return [Math.round(studio.x - side.x - side.width), Math.round(studio.y), Math.round(studio.x + studio.width), Math.round(studio.y + studio.height)]; }).toEqual([0, 0, width, 900]);
+  // Edge to edge of the page's panel, once the page has slid in: only the panel's own line (1 px) on each side. The panel itself starts at the menu, under the bar, and stops 10 px before the window's right and bottom edges.
+  await expect.poll(async () => { const panel = (await page.locator('.content-panel').boundingBox())!, studio = (await page.locator('.agent-studio').boundingBox())!; return [Math.round(studio.x - panel.x), Math.round(studio.y - panel.y), Math.round(panel.x + panel.width - studio.x - studio.width), Math.round(panel.y + panel.height - studio.y - studio.height)]; }).toEqual([1, 1, 1, 1]);
+  await expect.poll(async () => { const side = (await page.locator('.sidebar').boundingBox())!, bar = (await page.locator('.shell-bar').boundingBox())!, panel = (await page.locator('.content-panel').boundingBox())!; return [Math.round(panel.x - side.x - side.width), Math.round(panel.y - bar.y - bar.height), Math.round(panel.x + panel.width), Math.round(panel.y + panel.height)]; }).toEqual([0, 0, width - 10, 890]);
   // Another page keeps its margins.
   await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Agenda', exact: true }).click();
   await expect(page.locator('.main-content.page-agenda')).toBeVisible();

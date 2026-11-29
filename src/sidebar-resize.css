@@ -1,0 +1,4 @@
+.sidebar-resize-handle{position:absolute;top:0;bottom:0;width:10px;z-index:20;cursor:col-resize;touch-action:none;user-select:none;outline:none!important}
+.sidebar-resize-handle:after{content:'';position:absolute;left:4px;top:0;bottom:0;width:2px;background:transparent;transition:background .12s}
+.sidebar-resize-handle:hover:after,.sidebar-resize-handle:focus-visible:after{background:var(--accent)}
+.sidebar-resize-handle:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}

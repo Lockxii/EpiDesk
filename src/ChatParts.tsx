@@ -110,7 +110,7 @@ export function EffortSlider({ value, choices, onChange, disabled = false, wide 
   const at = Math.max(0, choices.indexOf(value)), last = Math.max(1, choices.length - 1);
   // How strongly it shines: nothing when the model does not reason (or decides by itself), then one step per level.
   const heat = value === 'off' || value === 'auto' ? 0 : value === 'low' ? 1 : value === 'medium' ? 2 : value === 'high' ? 3 : 4;
-  return <label className={`effort-slider shine-${heat} ${wide ? 'is-wide' : ''} ${disabled ? 'is-disabled' : ''}`} style={{ '--ratio': at / last } as CSSProperties} title="Réflexion avant de répondre : plus le niveau est haut, plus l’agent raisonne longtemps">
+  return <label className={`effort-slider shine-${heat} ${wide ? 'is-wide' : ''} ${disabled ? 'is-disabled' : ''}`} style={{ '--ratio': at / last } as CSSProperties} title={`${effortLabels[value]} : plus le niveau est haut, plus l’agent raisonne longtemps avant de répondre`}>
     <Brain size={14} />
     <span className="effort-track"><i className="effort-fill" />{choices.map((choice, index) => <i key={choice} className={`effort-stop ${index <= at ? 'is-passed' : ''}`} style={{ '--at': index / last } as CSSProperties} />)}
       <input type="range" min={0} max={last} step={1} value={at} disabled={disabled} aria-label="Niveau de réflexion" aria-valuetext={effortLabels[value]} onChange={event => onChange(choices[Number(event.target.value)] ?? choices[0])} /></span>
@@ -125,7 +125,7 @@ const stances: { id: Stance; name: string; short: string; text: string; more: st
   { id: 'chat', name: 'Chat', short: 'Chat', text: 'Discute et consulte, sans rien modifier', more: 'Il lit ton espace, tes fichiers et internet, mais ne crée, ne modifie et ne supprime rien.', icon: <MessageCircle size={15} /> },
   { id: 'plan', name: 'Mode plan', short: 'Plan', text: 'Prépare une checklist à valider', more: 'Il se renseigne, puis propose des étapes que tu coches toi-même. Rien d’autre n’est modifié.', icon: <ListChecks size={15} /> },
   { id: 'ask', name: 'Demander la permission', short: 'Demander', text: 'Demande avant chaque action sensible', more: 'Il agit dans EpiDesk, et attend ton accord avant de modifier un fichier, de supprimer, de lancer une commande ou d’ouvrir une adresse que personne n’a donnée.', icon: <Shield size={15} /> },
-  { id: 'edits', name: 'Accepter les modifications', short: 'Modifs auto', text: 'Modifie les fichiers sans demander', more: 'Il écrit, déplace et copie les fichiers sans demander (l’ancienne version est gardée). Il demande encore avant de supprimer ou de lancer une commande.', icon: <PenLine size={15} /> },
+  { id: 'edits', name: 'Accepter les modifications', short: 'Modifs', text: 'Modifie les fichiers sans demander', more: 'Il écrit, déplace et copie les fichiers sans demander (l’ancienne version est gardée). Il demande encore avant de supprimer ou de lancer une commande.', icon: <PenLine size={15} /> },
   { id: 'yolo', name: 'Tout autoriser (Yolo)', short: 'Yolo', text: 'Toutes les permissions, aucune question', more: 'Fichiers, suppressions, commandes et internet sans aucune question. Seule une commande capable d’effacer un disque est encore montrée avant.', icon: <Zap size={15} /> },
 ];
 const stanceOf = (agent: Pick<Agent, 'mode' | 'autoWrite'>): Stance => { const mode = modeOf(agent); return mode === 'code' ? (agent.autoWrite ? 'edits' : 'ask') : mode; };

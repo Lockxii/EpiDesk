@@ -66,7 +66,7 @@ test('the mode of an agent is picked from a menu under the message field, and Yo
   await expect(pill).toHaveAccessibleName('Mode : Mode plan');
   // Accepting file changes is the same mode as asking, with files changed without a question.
   await pickMode(page, 'Accepter les modifications');
-  await expect(pill).toHaveText('Modifs auto');
+  await expect(pill).toHaveText('Modifs');
   await expect.poll(async () => { const agent = (await saved(page)).agents[0]; return [agent.mode, agent.autoWrite]; }).toEqual(['code', true]);
   await pickMode(page, 'Demander la permission');
   await expect.poll(async () => { const agent = (await saved(page)).agents[0]; return [agent.mode, agent.autoWrite]; }).toEqual(['code', false]);
@@ -94,7 +94,7 @@ test('the mode of an agent is picked from a menu under the message field, and Yo
 });
 
 test('what was always allowed is listed in the menu of modes and can be withdrawn', async ({ page }) => {
-  await open(page, data => bonsai(data, { allow: ['delete', 'urls'] }));
+  await open(page, data => { bonsai(data, { allow: ['delete', 'urls'] }); project(data); });
   await agents(page).click();
   const pill = page.getByRole('button', { name: /^Mode :/ }), menu = page.getByRole('menu', { name: 'Mode de l’agent' });
   await pill.click();
@@ -114,8 +114,28 @@ test('what was always allowed is listed in the menu of modes and can be withdraw
   await page.keyboard.press('Control+j');
   const quick = page.getByRole('dialog', { name: 'Chat rapide' });
   await quick.getByRole('button', { name: /^Mode :/ }).click();
-  const shape = await quick.getByRole('menu', { name: 'Mode de l’agent' }).evaluate(node => { const box = node.getBoundingClientRect(); return [box.left >= 8, box.right <= innerWidth - 4, box.top >= 8]; });
+  const shape = await quick.getByRole('menu', { name: 'Mode de l’agent' }).evaluate(node => { const box = node.getBoundingClientRect(), panel = node.closest('.quick-chat')!.getBoundingClientRect(); return [box.left >= panel.left, box.right <= panel.right, box.top >= panel.top]; });
   expect(shape).toEqual([true, true, true]);
+  await page.keyboard.press('Escape');
+  // In that narrow panel the agent, the project, the mode and the reasoning slider hold on one line, in every mode and with a
+  // project joined, without cutting a name; the slider keeps its track and says its level in its tooltip.
+  const bar = quick.getByRole('group', { name: 'Options du message' });
+  const oneLine = async () => { const state = await bar.evaluate(node => { const shown = [...node.children].filter(child => child.getBoundingClientRect().width > 0), centres = shown.map(child => Math.round(child.getBoundingClientRect().top + child.getBoundingClientRect().height / 2)); const cut = [...node.querySelectorAll<HTMLElement>('.select-trigger > span, .mode-pill > span')].filter(label => label.getBoundingClientRect().width > 0 && label.scrollWidth > label.clientWidth + 1).map(label => label.textContent); return { spread: Math.max(...centres) - Math.min(...centres), overflow: node.scrollWidth - node.clientWidth, cut }; }); expect(state).toEqual({ spread: 0, overflow: 0, cut: [] }); };
+  await oneLine();
+  await expect(bar.getByRole('slider', { name: 'Niveau de réflexion' })).toBeVisible();
+  await expect(bar.locator('.effort-name')).toBeHidden();
+  await expect(bar.locator('.effort-slider')).toHaveAttribute('title', /^Sans réflexion : /);
+  await quick.getByRole('combobox', { name: 'Contexte du projet' }).click();
+  await page.getByRole('option', { name: 'Mini shell' }).click();
+  for (const mode of ['Accepter les modifications', 'Demander la permission', 'Mode plan']) {
+    await quick.getByRole('button', { name: /^Mode :/ }).click();
+    await quick.getByRole('menuitemradio', { name: new RegExp(`^${mode}`) }).click();
+    await oneLine();
+  }
+  // Enlarged, the panel has the room: the level's name is back beside the slider.
+  await quick.getByRole('button', { name: 'Agrandir le chat' }).click();
+  await expect(bar.locator('.effort-name')).toBeVisible();
+  await oneLine();
 });
 
 test('an answer shows its checklist, cards, revision cards and chart; the checklist is ticked there', async ({ page }) => {
@@ -247,7 +267,7 @@ test('the Rappels page holds reminders by moment and checklists to tick', async 
   await expect(later).toContainText('PDF signé');
   await later.getByRole('button', { name: 'Supprimer le rappel Rapport de stage (version finale)' }).click();
   await expect(later).not.toContainText('Rapport de stage');
-  await page.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await page.locator('.toast').filter({hasText:'Rappel supprimé'}).getByRole('button', { name: 'Annuler', exact: true }).click();
   await expect(later).toContainText('Rapport de stage (version finale)');
 
   // Checklists: the one an agent proposed, ticked and extended here; a new one written by hand.
@@ -342,4 +362,60 @@ test('the detail of a day in the activity map is never cut by its panel', async 
   await expect(tip).toContainText('Google Chrome');
   await page.mouse.move(5, 300);
   await expect(tip).toHaveCount(0);
+});
+
+test('the shell is a dark frame: menu in pills, search in the bar above, the page in a rounded panel', async ({ page }) => {
+  await page.setViewportSize({ width: 2160, height: 1100 });
+  await open(page, data => { bonsai(data); data.tickets.push({ id: 't1', title: 'Parser', description: '', projectId: '', status: 'todo', priority: 'medium', due: '', createdAt: '', color: '', labels: [], order: 0, checklist: [], comments: [], attachments: [] }); });
+  const colour = (selector: string, property = 'backgroundColor') => page.locator(selector).first().evaluate((node, name) => getComputedStyle(node)[name as 'backgroundColor'], property);
+  const luminance = (value: string) => { const [r, g, b] = value.match(/[\d.]+/g)!.map(Number); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  // Dark mode stays dark everywhere: the frame is the darkest, the panel a step above, nothing light.
+  const [frame, panel] = [await colour('.app-shell'), await colour('.content-panel')];
+  expect(luminance(frame)).toBeLessThan(luminance(panel));
+  expect(luminance(panel)).toBeLessThan(40);
+  // The menu belongs to the frame: no background and no edge of its own.
+  expect(await colour('.sidebar')).toBe('rgba(0, 0, 0, 0)');
+  expect(await colour('.sidebar', 'borderRightWidth')).toBe('0px');
+  // The panel is rounded (22 px with the round corners setting) and clips what it holds.
+  expect(await colour('.content-panel', 'borderTopLeftRadius')).toBe('22px');
+  expect(await colour('.content-panel', 'overflow')).toBe('hidden');
+  // The current page is a pill, without the old bar on its left; the others have no background.
+  const home = page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Accueil', exact: true });
+  await expect(home).toHaveAttribute('aria-current', 'page');
+  expect(await home.evaluate(node => [getComputedStyle(node).borderTopLeftRadius, getComputedStyle(node, '::before').content, getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)'])).toEqual(['12px', 'none', true]);
+  expect(await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: /^Tickets/ }).evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  await expect(page.locator('.nav-section')).toHaveText('Outils');
+  // The search sits in the middle of the bar, above the panel, and still opens the palette; Ctrl K too.
+  const search = page.getByRole('button', { name: 'Rechercher', exact: true });
+  await expect(search).toHaveText('Rechercher ou créer…Ctrl K');
+  const [bar, box, content] = [(await page.locator('.shell-bar').boundingBox())!, (await search.boundingBox())!, (await page.locator('.content-panel').boundingBox())!];
+  expect(Math.abs(box.x + box.width / 2 - (bar.x + bar.width / 2))).toBeLessThanOrEqual(6);
+  expect(box.y + box.height).toBeLessThanOrEqual(content.y);
+  await search.click();
+  await expect(page.getByRole('dialog', { name: 'Rechercher' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // The panel stays still while the page changes: only its content is animated.
+  await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: /^Tickets/ }).click();
+  expect(await page.locator('.content-panel').evaluate(node => node.getAnimations().length)).toBe(0);
+  await expect(page.getByRole('heading', { name: 'Tickets', level: 1 })).toBeVisible();
+  // Reduced, the menu keeps its icons and the panel takes the room.
+  const wide = (await page.locator('.content-panel').boundingBox())!.width;
+  await page.getByRole('button', { name: 'Réduire le menu' }).click();
+  await expect(page.locator('.sidebar')).toHaveCSS('width', '76px');
+  await expect.poll(async () => (await page.locator('.content-panel').boundingBox())!.width).toBeGreaterThan(wide + 100);
+  await expect(page.locator('.nav-section')).toHaveCSS('height', '1px');
+  await page.getByRole('button', { name: 'Développer le menu' }).click();
+  // The theme switch is in the bar; in the light theme the frame is light too and the panel white.
+  await page.getByRole('button', { name: 'Activer le thème clair' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const [lightFrame, lightPanel] = [await colour('.app-shell'), await colour('.content-panel')];
+  expect(luminance(lightFrame)).toBeGreaterThan(200);
+  expect(lightPanel).toBe('rgb(255, 255, 255)');
+  expect(await colour('.shell-bar')).toBe('rgba(0, 0, 0, 0)');
+  await page.getByRole('button', { name: 'Activer le thème sombre' }).click();
+  // A narrow window: the bar and the panel still fit, nothing overflows sideways.
+  await page.setViewportSize({ width: 1000, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const narrow = (await search.boundingBox())!;
+  expect(narrow.width).toBeGreaterThan(200);
 });

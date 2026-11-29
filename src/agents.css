@@ -310,5 +310,20 @@
 /* The reasoning slider stays on the right, also when the options take two lines */
 .agent-compose-bar>.effort-slider{margin-left:auto}
 /* In the narrow chat panel the menu opens from the right edge of its pill */
-.quick-chat:not(.is-large) .agent-compose-bar{flex-wrap:wrap;row-gap:4px}
-.quick-chat:not(.is-large) .mode-panel{left:auto;right:-8px}
+/* In the narrow chat panel everything holds on one line: the reasoning slider keeps its track and drops the name of
+   the level (its position says it, and its tooltip), the agent's name is cut if it is long. The menu of modes opens
+   above the whole field, as wide as the panel, so that it never leaves it. */
+.quick-chat:not(.is-large) .agent-compose-bar{flex-wrap:nowrap;gap:2px}
+.quick-chat:not(.is-large) .agent-pill{max-width:112px;min-width:0;flex-shrink:1}
+/* With a project joined, room is short: the agent's and the project's pills drop their arrow, so that no name is cut */
+.quick-chat:not(.is-large) .agent-pill.agent-project{flex-shrink:3}
+.quick-chat:not(.is-large) .agent-project.active .select-chevron,.quick-chat:not(.is-large) .agent-compose-bar:has(.agent-project.active) .agent-pick .select-chevron{display:none}
+.quick-chat:not(.is-large) .agent-project.active .select-trigger,.quick-chat:not(.is-large) .agent-compose-bar:has(.agent-project.active) .agent-pick .select-trigger{padding-right:10px}
+.quick-chat:not(.is-large) .mode-menu{position:static;min-width:0;flex-shrink:1}
+.quick-chat:not(.is-large) .mode-pill{max-width:100%;padding:0 7px 0 8px;gap:6px}
+.quick-chat:not(.is-large) .mode-pill>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quick-chat:not(.is-large) .mode-pill>svg{flex-shrink:0}
+.quick-chat:not(.is-large) .mode-panel{left:0;right:0;width:auto;max-width:none}
+.quick-chat:not(.is-large) .effort-slider{flex-shrink:0;padding:0 4px;gap:6px}
+.quick-chat:not(.is-large) .effort-track{width:60px}
+.quick-chat:not(.is-large) .effort-name{display:none}

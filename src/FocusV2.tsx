@@ -1,44 +1,60 @@
 import { useEffect,useMemo,useRef,useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { Play,Pause,RotateCcw,Square,Timer,Clock3,Coffee,Plus,Folder,Link2,Check,Trash2,SlidersHorizontal,Flame,Target } from 'lucide-react';
+import { useActivity } from './activity-tracking';
+import { Play,Pause,RotateCcw,Square,Timer,Clock3,Coffee,Plus,Folder,Link2,Check,Trash2,SlidersHorizontal,Flame,Target,Search,PictureInPicture2 } from 'lucide-react';
 import { AppMark } from './AppMark';
+import { openFocusCompanion } from './FocusCompanion';
 import { useStore,useSeconds } from './store';
 import { Button,IconButton,Select,Modal,Field } from './ui';
-import { native,openLink,openFolder,errorText } from './bridge';
+import { openLink,openFolder,errorText } from './bridge';
 import { weekFocus,localDate,uid,resourceSchema } from './model';
+import { focusElapsed,startTimer } from './focus-timing';
 import type { TimerMode } from './focus-timing';
 import './focus-v2.css';
 
 function duration(minutes:number){return minutes>=60?`${Math.floor(minutes/60)} h ${Math.round(minutes%60)?String(Math.round(minutes%60)).padStart(2,'0'):''}`.trim():`${Math.round(minutes)} min`;}
 
+const activeDuration=(seconds:number)=>seconds>0&&Math.round(seconds)<60?`${Math.max(1,Math.round(seconds))} s`:duration(seconds/60);
+
 export function FocusV2(){
-  const {data,update,timer,setTimer,finishTimer,toast,activityError}=useStore(),seconds=useSeconds();
+  const {data,update,timer,setTimer,finishTimer,toast,focusReward,extendFocus}=useStore(),seconds=useSeconds();
   const [custom,setCustom]=useState(false),[customMinutes,setCustomMinutes]=useState(String(data.settings.focusMinutes));
   const [consent,setConsent]=useState(false),[addLink,setAddLink]=useState(false),[linkName,setLinkName]=useState(''),[linkUrl,setLinkUrl]=useState('');
-  const [capability,setCapability]=useState({available:false,reason:native?'Vérification du système…':'Disponible dans l’application de bureau.'});
-  useEffect(()=>{let alive=true;if(native)invoke<{available:boolean;reason:string}>('activity_capability').then(value=>{if(alive)setCapability(value);}).catch(e=>{if(alive)setCapability({available:false,reason:errorText(e)});});return()=>{alive=false;};},[]);
+  const [activityDays,setActivityDays]=useState(1),[appQuery,setAppQuery]=useState('');
+  const {apps:todayApps,activeApp,tracking,available,reason,flushPending}=useActivity();
   const today=localDate(),week=useMemo(()=>weekFocus(data.sessions),[data.sessions,today]),weekly=week.reduce((sum,d)=>sum+d.minutes,0);
   const focusDays=useMemo(()=>new Set(data.sessions.map(s=>localDate(new Date(s.at)))),[data.sessions]),daily=useMemo(()=>data.sessions.filter(s=>localDate(new Date(s.at))===today),[data.sessions,today]);
-  const project=data.projects.find(p=>p.id===timer.projectId),elapsed=timer.mode==='stopwatch'?seconds:Math.max(0,timer.total-seconds),hasProgress=elapsed>0;
+  const project=data.projects.find(p=>p.id===timer.projectId),elapsed=focusElapsed(timer,seconds),hasProgress=!!timer.started||elapsed>0;
   const every=data.settings.longBreakEvery,cycle=daily.length%every,longDue=daily.length>0&&cycle===0;
   const streak=(()=>{const days=focusDays;let count=0;const cursor=new Date();if(!days.has(localDate(cursor)))cursor.setDate(cursor.getDate()-1);while(days.has(localDate(cursor))){count++;cursor.setDate(cursor.getDate()-1);}return count;})();
   const progress=timer.mode==='stopwatch'?(seconds%3600)/3600*100:Math.min(100,elapsed/Math.max(1,timer.total)*100);
   const focusChips=[...new Set([25,50,90,data.settings.focusMinutes])].sort((a,b)=>a-b),breakChips=[...new Set([data.settings.breakMinutes,10,data.settings.longBreakMinutes])].sort((a,b)=>a-b),chips=timer.mode==='break'?breakChips:focusChips;
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.code!=='Space'||e.ctrlKey||e.metaKey||e.altKey)return;const target=e.target as HTMLElement|null;if(target&&(target.closest('input,textarea,select,button,[contenteditable=true],[role=combobox],dialog')))return;e.preventDefault();toggleRef.current();};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[]);
-  const changeMode=(mode:TimerMode,minutes=mode==='break'?(longDue?data.settings.longBreakMinutes:data.settings.breakMinutes):data.settings.focusMinutes)=>setTimer(t=>({...t,mode,running:false,remaining:mode==='stopwatch'?0:minutes*60,total:minutes*60,endAt:0}));
-  const reset=()=>setTimer(t=>({...t,running:false,remaining:t.mode==='stopwatch'?0:t.total,endAt:0}));
-  const toggle=()=>timer.running?setTimer(t=>({...t,running:false,remaining:seconds,endAt:0})):setTimer(t=>({...t,running:true,endAt:Date.now()+(t.mode==='stopwatch'?0:t.remaining*1000)}));
+  const changeMode=(mode:TimerMode,minutes=mode==='break'?(longDue?data.settings.longBreakMinutes:data.settings.breakMinutes):data.settings.focusMinutes)=>setTimer(t=>({...t,mode,running:false,started:false,returnToStopwatch:false,remaining:mode==='stopwatch'?0:minutes*60,total:minutes*60,endAt:0,extension:false}));
+  const reset=()=>setTimer(t=>({...t,running:false,started:false,remaining:t.mode==='stopwatch'?0:t.total,endAt:0,extension:false,returnToStopwatch:false}));
+  const toggle=()=>timer.running?setTimer(t=>({...t,running:false,remaining:seconds,endAt:0})):setTimer(startTimer);
   const toggleRef=useRef(toggle);toggleRef.current=toggle;
-  const apps=(data.activity.day===today?data.activity.apps:[]).slice().sort((a,b)=>b.seconds-a.seconds);
-  const tracking=data.activity.enabled&&capability.available&&(data.settings.trackAlways||timer.running&&timer.mode!=='break');
+  const activity=useMemo(()=>{
+    const first=new Date(`${today}T12:00:00`);first.setDate(first.getDate()-activityDays+1);
+    const from=localDate(first),days=new Map(data.activity.history.map(day=>[day.day,day.apps]));
+    if(data.activity.day)days.set(data.activity.day,data.activity.apps);
+    if(todayApps.length||data.activity.day===today)days.set(today,todayApps);
+    const totals=new Map<string,number>();
+    for(const [day,entries] of days)if(day>=from&&day<=today)for(const app of entries)totals.set(app.name,(totals.get(app.name)||0)+app.seconds);
+    const apps=[...totals].map(([name,seconds])=>({name,seconds})).sort((a,b)=>b.seconds-a.seconds||a.name.localeCompare(b.name,'fr'));
+    const daily=Array.from({length:activityDays},(_,index)=>{const date=new Date(first);date.setDate(date.getDate()+index);const day=localDate(date);return{day,seconds:(days.get(day)||[]).reduce((sum,app)=>sum+app.seconds,0)};});
+    return{apps,daily};
+  },[data.activity,activityDays,today,todayApps]);
+  const apps=activity.apps,visibleApps=apps.filter(app=>app.name.toLocaleLowerCase('fr').includes(appQuery.trim().toLocaleLowerCase('fr')));
   const tracked=apps.reduce((sum,app)=>sum+app.seconds,0),weekMax=Math.max(60,...week.map(d=>d.minutes));
+  const clearToday=()=>{flushPending();const removed=activity.daily[0]?.seconds?apps:[];update(d=>({...d,activity:{...d.activity,...(d.activity.day===today?{apps:[]}:{}),history:d.activity.history.filter(day=>day.day!==today)}}));toast('Activité du jour effacée',false,{label:'Annuler',run:()=>update(d=>{const existing=d.activity.day===today?d.activity.apps:d.activity.history.find(day=>day.day===today)?.apps||[],totals=new Map(existing.map(app=>[app.name,app.seconds]));for(const app of removed)totals.set(app.name,Math.min(86400,(totals.get(app.name)||0)+app.seconds));const restored=[...totals].map(([name,seconds])=>({name,seconds}));return{...d,activity:{...d.activity,...(d.activity.day===today?{apps:restored.slice(0,300)}:{history:[...d.activity.history.filter(day=>day.day!==today),{day:today,apps:restored.sort((a,b)=>b.seconds-a.seconds).slice(0,60)}].sort((a,b)=>a.day.localeCompare(b.day)).slice(-90)})}};})});};
   const run=(action:Promise<unknown>)=>{void action.catch(e=>toast(errorText(e),true));};
   const saveLink=()=>{try{const url=new URL(linkUrl);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('Lien web invalide');if(!linkName.trim())throw new Error('Ajoute un nom');if(data.resources.length>=500)throw new Error('Limite de 500 liens atteinte');const resource=resourceSchema.parse({id:uid(),name:linkName.trim(),url:url.href,category:'dev'});update(d=>({...d,resources:[...d.resources,resource]}));setAddLink(false);setLinkName('');setLinkUrl('');}catch(e){toast(errorText(e),true);}};
   return <div className="page-enter focus-v2">
-    <div className="page-head"><h1>Focus</h1><div className="focus-head-stats"><span className="focus-today"><span className="focus-today-dot"/>{duration(daily.reduce((sum,s)=>sum+s.minutes,0))} aujourd’hui</span><span><Target size={14}/>{daily.length} session{daily.length>1?'s':''}</span>{streak>0&&<span className="focus-streak"><Flame size={14}/>{streak} jour{streak>1?'s':''} de suite</span>}</div></div>
+    <div className="page-head"><div className="focus-page-title"><h1>Focus</h1><Button onClick={openFocusCompanion}><PictureInPicture2 size={15}/>Widget</Button></div><div className="focus-head-stats"><span className="focus-today"><span className="focus-today-dot"/>{duration(daily.reduce((sum,s)=>sum+s.minutes,0))} aujourd’hui</span><span><Target size={14}/>{daily.length} session{daily.length>1?'s':''}</span>{streak>0&&<span className="focus-streak"><Flame size={14}/>{streak} jour{streak>1?'s':''} de suite</span>}</div></div>
+    {focusReward&&<div className="focus-reward" role="status"><span><Check size={17}/><strong>{duration(focusReward.minutes)} de focus enregistrées</strong><b>+{focusReward.xp} XP</b></span>{focusReward.extend&&!timer.running&&<Button onClick={extendFocus}><Plus size={15}/>15 min de plus · bonus XP</Button>}</div>}
     <div className="focus-v2-grid">
       <section className="focus-workbench panel">
-        <div className="focus-switcher" aria-label="Mode du minuteur">{([{mode:'focus',label:'Pomodoro',icon:Timer},{mode:'stopwatch',label:'Chronomètre',icon:Clock3},{mode:'break',label:'Pause',icon:Coffee}] as const).map(({mode,label,icon:Icon})=><button key={mode} type="button" aria-pressed={timer.mode===mode} className={timer.mode===mode?'active':''} disabled={timer.running||hasProgress} onClick={()=>changeMode(mode)}><Icon size={15}/>{label}</button>)}</div>
+        <div className="focus-switcher" aria-label="Mode du minuteur">{([{mode:'stopwatch',label:'Chronomètre',icon:Clock3},{mode:'focus',label:'Pomodoro',icon:Timer},{mode:'break',label:'Pause',icon:Coffee}] as const).map(({mode,label,icon:Icon})=><button key={mode} type="button" aria-pressed={timer.mode===mode} className={timer.mode===mode?'active':''} disabled={timer.running||hasProgress} onClick={()=>changeMode(mode)}><Icon size={15}/>{label}</button>)}</div>
         <div className="focus-dial-area">
           <span className={`focus-session-state ${timer.running?'live':''}`}><i/>{timer.running?(timer.mode==='break'?'En pause':'En cours'):hasProgress?'En attente':'Prêt'}</span>
           <div className={`focus-ring mode-${timer.mode} ${timer.running?'is-running':''}`}><svg viewBox="0 0 240 240" aria-hidden="true"><defs><linearGradient id="focus-ring-gradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0%"/><stop offset="100%"/></linearGradient></defs><circle className="focus-ring-track" cx="120" cy="120" r="108"/><circle className="focus-ring-progress" cx="120" cy="120" r="108" pathLength={100} strokeDasharray="100 100" strokeDashoffset={100-progress}/></svg><div className="focus-ring-center"><div className="focus-digits" role="timer" aria-label={`${Math.floor(seconds/60)} minutes ${seconds%60} secondes`}><span>{String(Math.floor(seconds/60)).padStart(2,'0')}</span><b>:</b><span>{String(seconds%60).padStart(2,'0')}</span></div><small className="focus-ring-caption">{timer.mode==='break'?(timer.total>=data.settings.longBreakMinutes*60&&data.settings.longBreakMinutes>data.settings.breakMinutes?'Pause longue':'Pause'):timer.mode==='stopwatch'?'Chronomètre':project?.name||'Session libre'}</small></div></div>
@@ -49,10 +65,16 @@ export function FocusV2(){
         <div className="focus-project-picker"><span>Projet</span><Select label="Projet de la session" value={timer.projectId} disabled={timer.running||hasProgress} options={[{value:'',label:'Session libre'},...data.projects.filter(p=>p.status!=='done'||p.id===timer.projectId).map(p=>({value:p.id,label:p.name,color:p.color}))]} onChange={projectId=>setTimer(t=>({...t,projectId}))}/></div>
       </section>
       <div className="focus-side"><section className="panel focus-activity">
-        <div className="section-head"><h2>Applications</h2><span className={`focus-activity-state ${tracking?'on':''}`}>{!capability.available?'Indisponible':!data.activity.enabled?'Désactivé':tracking?'Suivi actif':data.settings.trackAlways?'Actif':'Pendant les sessions'}</span><button type="button" className={`focus-toggle ${data.activity.enabled?'on':''}`} role="switch" aria-checked={data.activity.enabled} aria-label="Suivi des applications" disabled={!capability.available&&!data.activity.enabled} onClick={()=>data.activity.enabled?update(d=>({...d,activity:{...d.activity,enabled:false}})):setConsent(true)}><span/></button></div>
-        {!capability.available&&<p className="focus-capability">{capability.reason}</p>}
-        {activityError&&<p className="focus-capability" role="status">{activityError}</p>}
-        {apps.length?<><div className="focus-app-list">{apps.slice(0,5).map((app,index)=><div className="focus-app-row" key={app.name}><AppMark name={app.name} index={index}/><div><div className="focus-app-label"><strong>{app.name}</strong><span>{duration(app.seconds/60)}</span></div><div className="focus-app-track"><span style={{width:`${Math.max(1,app.seconds/Math.max(1,tracked)*100)}%`}}/></div></div></div>)}</div><div className="focus-activity-foot"><span>{duration(tracked/60)} aujourd’hui</span><button type="button" className="focus-clear" onClick={()=>update(d=>({...d,activity:{...d.activity,apps:[],day:today}}))}><Trash2 size={13}/>Effacer</button></div></>:<p className="focus-app-hint">{data.activity.enabled?(data.settings.trackAlways?'Les applications apparaîtront ici dès que tu les utilises.':'Lance une session pour suivre tes applications.'):'Active le suivi pour voir le temps passé par application (nom et durée uniquement, sur cet appareil).'}</p>}
+        <div className="section-head"><h2>Applications</h2><span className={`focus-activity-state ${tracking?'on':''}`}>{!available?'Indisponible':!data.activity.enabled?'Désactivé':tracking?'Suivi actif':data.settings.trackAlways?'Actif':'Pendant les sessions'}</span><button type="button" className={`focus-toggle ${available&&data.activity.enabled?'on':''}`} role="switch" aria-checked={available&&data.activity.enabled} aria-label="Suivi des applications" disabled={!available} onClick={()=>data.activity.enabled?update(d=>({...d,activity:{...d.activity,enabled:false}})):setConsent(true)}><span/></button></div>
+        {reason&&<p className="focus-capability" role="status">{reason}</p>}
+        {activeApp&&<p className="focus-app-hint">En cours · <strong>{activeApp}</strong></p>}
+        <div className="focus-activity-period" role="group" aria-label="Période des applications">{[{days:1,label:'Aujourd’hui'},{days:7,label:'7 jours'},{days:30,label:'30 jours'}].map(item=><button type="button" key={item.days} aria-pressed={activityDays===item.days} onClick={()=>setActivityDays(item.days)}>{item.label}</button>)}</div>
+        <div className="focus-activity-summary"><div><strong>{activeDuration(tracked)}</strong><small>Temps actif mesuré</small></div><div><strong>{apps.length}</strong><small>Application{apps.length>1?'s':''}</small></div>{activityDays>1&&<div><strong>{duration(tracked/60/activityDays)}</strong><small>Par jour</small></div>}</div>
+        {activityDays>1&&<div className="focus-activity-history" role="img" aria-label={activity.daily.map(day=>`${day.day} : ${duration(day.seconds/60)}`).join(', ')}>{activity.daily.map(day=><span key={day.day} title={`${day.day} · ${duration(day.seconds/60)}`}><i style={{height:`${day.seconds?Math.max(3,day.seconds/Math.max(1,...activity.daily.map(entry=>entry.seconds))*100):0}%`}}/></span>)}</div>}
+        <label className="focus-app-search"><Search size={14}/><input aria-label="Rechercher une application" placeholder="Rechercher une application" value={appQuery} onChange={event=>setAppQuery(event.target.value)}/></label>
+        {visibleApps.length?<div className="focus-app-list">{visibleApps.map((app,index)=><div className="focus-app-row" key={app.name}><AppMark name={app.name} index={index}/><div><div className="focus-app-label"><strong>{app.name}</strong><span>{activeDuration(app.seconds)} <small>· {Math.round(app.seconds/Math.max(1,tracked)*100)} %</small></span></div><div className="focus-app-track"><span style={{width:`${Math.max(1,app.seconds/Math.max(1,tracked)*100)}%`}}/></div></div></div>)}</div>:<p className="focus-app-hint">{appQuery?'Aucune application ne correspond à cette recherche.':apps.length||activityDays>1?'Aucune activité enregistrée sur cette période.':data.activity.enabled?(tracking?'Détection de l’application au premier plan…':'Lance une session pour suivre tes applications.'):'Active le suivi pour voir le temps passé par application (nom et durée uniquement, sur cet appareil).'}</p>}
+        <div className="focus-activity-foot"><span>{activityDays===1?'Aujourd’hui':`${activityDays} derniers jours`} · mise à jour pendant le suivi</span>{activityDays===1&&tracked>0&&<button type="button" className="focus-clear" onClick={clearToday}><Trash2 size={13}/>Effacer</button>}</div>
+        <label className="focus-track-always"><input type="checkbox" checked={data.settings.trackAlways} disabled={!data.activity.enabled||!available} onChange={event=>update(d=>({...d,settings:{...d.settings,trackAlways:event.target.checked}}))}/>Suivre aussi hors des sessions de focus</label>
       </section><section className="panel focus-links"><div className="section-head"><h2>À portée de main</h2><IconButton label="Ajouter un lien" onClick={()=>setAddLink(true)}><Plus size={17}/></IconButton></div><div className="focus-link-list">{project?.folder&&<button type="button" onClick={()=>run(openFolder(project.folder))}><span><Folder size={17}/></span><strong>{project.name}</strong><small>Dossier</small></button>}{project?.repo&&<button type="button" onClick={()=>run(openLink(project.repo))}><span><Link2 size={17}/></span><strong>Dépôt du projet</strong></button>}{[...data.resources.filter(resource=>resource.pinned),...data.resources.filter(resource=>!resource.pinned)].slice(0,5).map(resource=><button type="button" key={resource.id} onClick={()=>run(openLink(resource.url))}><span><Link2 size={16}/></span><strong>{resource.name}</strong></button>)}</div></section></div>
     </div>
     <div className="focus-bottom"><section className="panel focus-week">

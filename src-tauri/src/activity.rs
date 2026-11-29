@@ -39,6 +39,13 @@ pub async fn sample_activity(app:tauri::AppHandle) -> Result<ActivitySample,Stri
     tauri::async_runtime::spawn_blocking(move||sample(icons)).await.map_err(|_|"Sonde d’activité indisponible".to_string())?
 }
 
+// WebView2 throttles JavaScript intervals when the main window is minimized.
+// This wait reads nothing; the caller checks the session is still active before sampling again.
+#[tauri::command]
+pub async fn wait_activity_poll() {
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+}
+
 #[cfg(target_os="windows")]
 fn sample(icons:Option<std::path::PathBuf>) -> Result<ActivitySample,String> {
     use std::ffi::c_void;
@@ -47,6 +54,7 @@ fn sample(icons:Option<std::path::PathBuf>) -> Result<ActivitySample,String> {
     extern "system" {
         fn GetForegroundWindow()->*mut c_void;
         fn GetWindowThreadProcessId(window:*mut c_void,pid:*mut u32)->u32;
+        fn GetClassNameW(window:*mut c_void,class:*mut u16,size:i32)->i32;
         fn GetLastInputInfo(info:*mut LastInput)->i32;
     }
     #[link(name="kernel32")]
@@ -60,6 +68,7 @@ fn sample(icons:Option<std::path::PathBuf>) -> Result<ActivitySample,String> {
         let mut input=LastInput {size:std::mem::size_of::<LastInput>() as u32,time:0};
         if GetLastInputInfo(&mut input)==0 {return Err("Activité clavier/souris indisponible".into());}
         let idle_seconds=GetTickCount().wrapping_sub(input.time) as u64 /1000;
+        if idle_seconds>=60 {return Ok(ActivitySample{app:None,idle_seconds});}
         let window=GetForegroundWindow();let mut pid=0;
         if window.is_null() || GetWindowThreadProcessId(window,&mut pid)==0 {return Ok(ActivitySample{app:None,idle_seconds});}
         let process=OpenProcess(0x1000,0,pid);
@@ -69,7 +78,14 @@ fn sample(icons:Option<std::path::PathBuf>) -> Result<ActivitySample,String> {
         CloseHandle(process);
         if result==0 {return Ok(ActivitySample{app:None,idle_seconds});}
         let path=String::from_utf16_lossy(&buffer[..length as usize]);
-        let app=path.rsplit(['\\','/']).next().and_then(app_name);
+        let file=path.rsplit(['\\','/']).next().unwrap_or("");
+        // Explorer hosts both actual folder windows and the desktop/taskbar. Only folders count.
+        let app=if file.eq_ignore_ascii_case("explorer.exe"){
+            let mut class=[0u16;64];
+            let length=GetClassNameW(window,class.as_mut_ptr(),class.len() as i32);
+            let class=String::from_utf16_lossy(&class[..length as usize]);
+            matches!(class.as_str(),"CabinetWClass"|"ExploreWClass").then(||"Explorateur de fichiers".to_owned())
+        }else{app_name(file)};
         // The first time an application is seen, its icon is read from its program and kept.
         if let (Some(name),Some(dir))=(&app,&icons) {remember_icon(dir,name,&path);}
         Ok(ActivitySample {app,idle_seconds})
@@ -108,7 +124,10 @@ fn sample(_icons:Option<std::path::PathBuf>)->Result<ActivitySample,String>{Err(
 // --- Icons of the applications seen. Each one is read once from its program, kept as a small PNG named after the
 // application in the app's data folder, and given to the interface as a picture. The program's path stays here.
 
-fn icons_dir(app:&tauri::AppHandle)->Result<std::path::PathBuf,String>{Ok(crate::data_dir(app)?.join("app-icons"))}
+fn icons_dir(app:&tauri::AppHandle)->Result<std::path::PathBuf,String>{
+    use tauri::Manager;
+    app.path().app_data_dir().map(|dir|dir.join("app-icons")).map_err(|_|"Dossier des icônes indisponible".into())
+}
 /// The file of an application's icon: the plain letters of its name, and a short hash of the exact name so that two names
 /// never share one (« Claude » and « claude » are two programs, on a disk that does not tell capitals apart).
 fn icon_file(dir:&std::path::Path,name:&str)->std::path::PathBuf{
@@ -267,6 +286,12 @@ pub async fn app_icons(app:tauri::AppHandle,names:Vec<String>)->Result<std::coll
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[cfg(target_os="windows")]
+    #[test] #[ignore] fn live_foreground_without_saving_icons(){
+        let reading=sample(None).expect("sonde Windows");
+        assert!(reading.app.as_ref().is_none_or(|name|!name.is_empty()&&!name.contains(['\\','/'])));
+        println!("Application détectée : {} ; poste inactif : {}",reading.app.is_some(),reading.idle_seconds>=60);
+    }
     #[test] fn ignores_shell_and_normalizes_known_apps(){assert_eq!(app_name("explorer.exe"),None);assert_eq!(app_name("plasmashell"),None);assert_eq!(app_name("Code.exe"),Some("Visual Studio Code".into()));assert_eq!(app_name("firefox"),Some("Firefox".into()));}
     #[test] fn icons_are_named_after_the_application_and_written_as_valid_png(){
         let dir=std::path::Path::new("icons");

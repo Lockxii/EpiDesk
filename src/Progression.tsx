@@ -9,6 +9,7 @@ import { AppMark } from './AppMark';
 import { useStore } from './store';
 import { Badge, Button, Confirm, Empty, Field, IconButton, Modal,ProjectIcon } from './ui';
 import './progression.css';
+import { focusExperience } from './focus-timing';
 
 type Module = Workspace['academics']['modules'][number];
 type Achievement = { name: string; description: string; icon: LucideIcon; current: number; goal: number; color: string };
@@ -148,7 +149,7 @@ export function Progression({ openFocus }: { openFocus?: () => void }) {
   const duration=(minutes:number)=>minutes>=60?`${Math.floor(minutes/60)} h ${Math.round(minutes%60)?String(Math.round(minutes%60)).padStart(2,'0'):''}`.trim():`${Math.round(minutes)} min`;
 
   const completedProjects = data.projects.filter(project => project.status === 'done').length;
-  const origins = [{ name: 'Tickets', icon: CheckCircle2, value: completedTickets * 20, rule: '20 XP par ticket terminé' }, { name: 'Projets', icon: FolderGit2, value: completedProjects * 100, rule: '100 XP par projet terminé' }, { name: 'Focus', icon: Clock3, value: Math.floor(focusMinutes * 2), rule: '2 XP par minute de focus terminée' }, { name: 'Profil', icon: UserRound, value: data.profile.name.trim() ? 25 : 0, rule: '25 XP pour ton nom renseigné' }];
+  const origins = [{ name: 'Tickets', icon: CheckCircle2, value: completedTickets * 20, rule: '20 XP par ticket terminé' }, { name: 'Projets', icon: FolderGit2, value: completedProjects * 100, rule: '100 XP par projet terminé' }, { name: 'Focus', icon: Clock3, value: focusExperience(data.sessions), rule: '2 XP par minute + bonus de paliers' }, { name: 'Profil', icon: UserRound, value: data.profile.name.trim() ? 25 : 0, rule: '25 XP pour ton nom renseigné' }];
   const xp = origins.reduce((sum, item) => sum + item.value, 0), level = 1 + Math.floor(xp / 250), inLevel = xp % 250, levelPercent = inLevel / 250 * 100;
   const achievements: Achievement[] = [
     { name: 'Premier pas', description: 'Créer un projet', icon: Rocket, current: Math.min(data.projects.length, 1), goal: 1, color: '#8ea4ff' },

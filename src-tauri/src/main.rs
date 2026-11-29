@@ -463,25 +463,36 @@ mod agent_files;
 mod agent_run;
 mod chat;
 mod files;
+mod focus_widget;
 mod local;
 mod web;
 
 fn main() {
     let app = tauri::Builder::default().manage(Storage(Mutex::new(None))).manage(chat::Requests::default()).manage(agent_run::Runs::default()).manage(local::Local::default())
+        .manage(focus_widget::WidgetPlacement::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") { let _ = window.unminimize(); let _ = window.show(); let _ = window.set_focus(); }
         }))
         .plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_denylist(&[focus_widget::LABEL]).build())
+        .on_window_event(focus_widget::on_window_event)
         .setup(|app| { local::watch_idle(app.handle().clone()); Ok(()) })
-        .invoke_handler(tauri::generate_handler![load_workspace, save_workspace, list_backups, read_backup, export_workspace, import_workspace, export_calendar, pick_directory, open_directory, open_link, notify,
+        .invoke_handler(|invoke| {
+            if invoke.message.webview_ref().label() == focus_widget::LABEL && !focus_widget::allowed_command(invoke.message.command()) {
+                invoke.resolver.reject("Cette action n’est pas disponible dans le widget de focus.");
+                return true;
+            }
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![load_workspace, save_workspace, list_backups, read_backup, export_workspace, import_workspace, export_calendar, pick_directory, open_directory, open_link, notify,
             add_attachments, open_attachment, remove_attachment, export_attachment, set_agent_key, agent_key_status, delete_agent_key, agent_models, agent_chat,
             chat::agent_chat_stream, chat::cancel_chat, files::save_media, files::read_media, files::media_folder, files::clean_files, files::export_text, files::import_calendar,
             agent_files::agent_artifacts_dir, agent_files::agent_list, agent_files::agent_find, agent_files::agent_read, agent_files::agent_write, agent_files::agent_edit, agent_files::agent_open,
             agent_files::agent_append, agent_files::agent_mkdir, agent_files::agent_move, agent_files::agent_copy, agent_files::agent_delete, agent_run::agent_run, agent_run::agent_run_stop,
             web::web_search, web::web_read, web::web_wikipedia, web::web_images, web::web_image_save, agent_files::agent_image, agent_files::agent_write_bytes,
             local::local_status, local::local_choose_server, local::local_download, local::local_cancel_download, local::local_delete_model, local::local_open_models, local::local_stop,
-            activity::activity_capability, activity::sample_activity, activity::app_icons, account::account_status, account::account_login, account::account_chat])
+            activity::activity_capability, activity::sample_activity, activity::wait_activity_poll, activity::app_icons, account::account_status, account::account_login, account::account_chat,
+            focus_widget::open_focus_widget, focus_widget::show_focus_widget, focus_widget::close_focus_widget, focus_widget::resize_focus_widget, focus_widget::drag_focus_widget];
+            handler(invoke)
+        })
         .build(tauri::generate_context!()).expect("EpiDesk n’a pas pu démarrer");
     // The local model server never outlives the app.
     app.run(|handle, event| { if let tauri::RunEvent::Exit = event { local::stop(handle); } });

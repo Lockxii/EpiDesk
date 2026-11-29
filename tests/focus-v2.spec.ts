@@ -21,6 +21,7 @@ async function saved(page:Page){return page.evaluate(()=>JSON.parse(localStorage
 
 test('custom duration survives pause, navigation and reload without counting closed time',async({page})=>{
   await seed(page);await focus(page);
+  await page.getByRole('button',{name:'Pomodoro',exact:true}).click();
   await page.getByRole('button',{name:'Durée personnalisée',exact:true}).click();
   await page.getByLabel('Minutes',{exact:true}).fill('17');
   await page.getByRole('button',{name:'Appliquer',exact:true}).click();
@@ -92,6 +93,6 @@ test('legacy workspace gains activity and ticket defaults without changing exist
   expect(workspace.activity).toEqual({enabled:false,day:'',apps:[],history:[]});
   expect(workspace.tickets[0]).toMatchObject({id:'legacy-ticket',title:'Mon ancien ticket',description:'À conserver',status:'doing',priority:'high',color:'',labels:[],order:0,checklist:[]});
   await page.reload();await focus(page);
-  await expect(page.getByRole('timer')).toHaveText('25:00');
+  await expect(page.getByRole('timer')).toHaveText('00:00');
   await expect(page.getByRole('switch',{name:'Suivi des applications'})).toHaveAttribute('aria-checked','false');
 });

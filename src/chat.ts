@@ -105,11 +105,13 @@ export function sendChatMessage({ agent, conversation, text, context = '', retry
       // The workspace summary and the tool rules travel with the instructions of each request; they are never stored in the conversation.
       const informed: Agent = { ...agent, system: systemWithContext(agent, latest(), new Date(), withTools ? toolsPrompt(roots, groups, mode) : '', mode !== 'chat'), effort: level === 'auto' ? undefined : level };
       const wire = wireHistory(messages, withTools), turn = wire.length;
-      // "/tool" as the first thing of the message: the first request offers that tool alone and requires a call. The model
-      // reads the request without the prefix; the conversation keeps what was typed.
+      // "/tool" anywhere in the message: the first request offers that tool alone and requires a call. The model
+      // reads the request without the command; the conversation keeps what was typed.
       const typed = messages.at(-1)?.role === 'user' ? messages.at(-1)!.content.split(contextMarker)[0] : '';
       const forced = tools ? forcedTool(typed, tools.map(item => item.function.name)) : null;
-      if (forced) { const last = wire[wire.length - 1]; wire[wire.length - 1] = { ...last, content: `${forced.rest || `Utilise l’outil ${forced.tool}.`}${last.content.slice(typed.length)}` }; }
+      // tool_choice constrains the output grammar but does not tell the model it must call: without this instruction,
+      // it may keep writing conclusions because the server cannot accept the end of an answer without the required call.
+      if (forced) { const last = wire[wire.length - 1]; wire[wire.length - 1] = { ...last, content: `Appelle d’abord l’outil ${forced.tool} avant de répondre à cette demande.\n\n${forced.rest}${last.content.slice(typed.length)}` }; }
       const confirm = (question: { title: string; detail: string; preview: string; permission?: Permission }) => new Promise<boolean>(resolve => {
         if (state.stopped) { resolve(false); return; }
         // « Always »: the permission is kept with the agent, and the same kind of action is not asked again, starting with this answer.
@@ -132,6 +134,11 @@ export function sendChatMessage({ agent, conversation, text, context = '', retry
           const saved = outcome.cancelled ? { step: { tool: awaited.tool, label: `Arrêté : « ${awaited.shown} » n’a pas été enregistré.`, ok: false } } : await saveAwaited(awaited, outcome.text, context);
           state.steps = [...state.steps, saved.step].slice(-80); emit();
           break;
+        }
+        // Some compatible servers ignore tool_choice: never accept an ordinary reply or another action in place of the requested tool.
+        if (!outcome.cancelled && round === 0 && forced && (!outcome.tool_calls.length || outcome.tool_calls.some(call => call.name !== forced.tool))) {
+          state.text = '';
+          throw new Error(`L’agent n’a pas utilisé /${forced.tool} comme demandé. Réessaie le message.`);
         }
         if (outcome.cancelled || !outcome.tool_calls.length) break;
         const calls = outcome.tool_calls.slice(0, 12);

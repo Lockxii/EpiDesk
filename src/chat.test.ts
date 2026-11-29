@@ -1,8 +1,8 @@
 // The loop of an answer, with the model replaced by scripted replies: what the user answers to a question in the
 // middle of an answer (once, always, no) and what it changes for the actions that follow.
 import { describe, expect, it, vi } from 'vitest';
-vi.mock('./bridge', async original => ({ ...(await original<typeof import('./bridge')>()), streamChat: vi.fn(), cancelChat: vi.fn(async () => undefined), agentRunStop: vi.fn(async () => undefined) }));
-import { streamChat } from './bridge';
+vi.mock('./bridge', async original => ({ ...(await original<typeof import('./bridge')>()), streamChat: vi.fn(), cancelChat: vi.fn(async () => undefined), agentRunStop: vi.fn(async () => undefined), webSearch: vi.fn(async () => [{ title: 'Projets débutants', url: 'https://example.org/projets', snippet: 'Un mini-jeu ou un outil en ligne de commande.' }]) }));
+import { streamChat, webSearch } from './bridge';
 import { chatState, sendChatMessage } from './chat';
 import { initialWorkspace } from './model';
 import type { Agent, Workspace } from './model';
@@ -65,5 +65,55 @@ describe('a question in the middle of an answer', () => {
     const offered = (vi.mocked(streamChat).mock.calls[0][4] as { function: { name: string } }[] | undefined)?.map(item => item.function.name) ?? [];
     expect(offered).toContain('list_tickets');
     expect(offered).not.toContain('delete_item');
+  });
+});
+
+describe('a tool explicitly requested with /', () => {
+  async function ask() {
+    let data = initialWorkspace();
+    const agent: Agent = { id: 'forced', name: 'Bonsai', provider: 'local', endpoint: 'http://127.0.0.1', model: 'm', system: '', color: '#ffffff', connection: 'api', thinking: true, effort: 'max', folders: [], autoWrite: false, mode: 'yolo' };
+    data.agents.push(agent);
+    const toast = vi.fn();
+    sendChatMessage({ agent, text: 'Trouve /web_search des idées de projet', context: '\n\n--- Contexte EpiDesk partagé ---\nProjet cité', data, current: () => data, update: change => { data = change(data); }, toast });
+    await vi.waitFor(() => { if (chatState(agent.id)) throw new Error('réponse en cours'); });
+    return { data, toast };
+  }
+
+  it('requires only that tool first, executes it and restores the other tools afterwards', async () => {
+    vi.mocked(streamChat).mockReset();
+    vi.mocked(webSearch).mockClear();
+    vi.mocked(streamChat).mockImplementationOnce(async (_agent, messages, _request, _event, tools, choice) => {
+      expect(messages.at(-1)?.content).toBe('Appelle d’abord l’outil web_search avant de répondre à cette demande.\n\nTrouve des idées de projet\n\n--- Contexte EpiDesk partagé ---\nProjet cité');
+      expect((tools as { function: { name: string } }[]).map(tool => tool.function.name)).toEqual(['web_search']);
+      expect(choice).toBe('required');
+      return { text: '', cancelled: false, tool_calls: [{ id: 'search', name: 'web_search', arguments: '{"query":"projets débutants"}' }] };
+    }).mockImplementationOnce(async (_agent, messages, _request, onEvent, tools, choice) => {
+      expect(messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'search', content: expect.stringContaining('https://example.org/projets') });
+      expect((tools as { function: { name: string } }[]).map(tool => tool.function.name)).toContain('create_ticket');
+      expect(choice).toBeUndefined();
+      onEvent({ type: 'delta', text: 'Voici les pistes trouvées.' });
+      return { text: 'Voici les pistes trouvées.', cancelled: false, tool_calls: [] };
+    });
+    const test = await ask();
+    expect(streamChat).toHaveBeenCalledTimes(2);
+    expect(webSearch).toHaveBeenCalledWith('projets débutants');
+    expect(test.toast).not.toHaveBeenCalled();
+    expect(test.data.conversations[0].messages[0].content).toContain('/web_search');
+    expect(test.data.conversations[0].messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Voici les pistes trouvées.', steps: [{ tool: 'web_search', ok: true }] });
+  });
+
+  it.each(['no tool', 'another tool'])('shows an error when the server returns %s instead of the requested tool', async kind => {
+    vi.mocked(streamChat).mockReset();
+    vi.mocked(webSearch).mockClear();
+    vi.mocked(streamChat).mockImplementationOnce(async (_agent, _messages, _request, onEvent) => {
+      onEvent({ type: 'delta', text: 'Pas besoin de recherche.' });
+      return { text: 'Pas besoin de recherche.', cancelled: false, tool_calls: kind === 'no tool' ? [] : [{ id: 'wrong', name: 'create_ticket', arguments: '{"title":"Non demandé"}' }] };
+    });
+    const test = await ask();
+    expect(test.toast).toHaveBeenCalledWith('L’agent n’a pas utilisé /web_search comme demandé. Réessaie le message.', true);
+    expect(test.data.tickets).toEqual([]);
+    expect(test.data.conversations[0].messages.map(message => message.role)).toEqual(['user']);
+    expect(webSearch).not.toHaveBeenCalled();
+    expect(streamChat).toHaveBeenCalledTimes(1);
   });
 });

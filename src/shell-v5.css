@@ -1,0 +1,62 @@
+/* Shell, last layer: a dark frame holds the menu and a bar with the search; the page sits in a rounded panel.
+   Asked for by the user from a reference (dark frame, floating panels), "en gardant tout bien en sombre en mode sombre". */
+:root{--frame:#0d0e10;--panel-line:#ffffff0d;--nav-hover:#ffffff0a;--nav-active:#ffffff12;--frame-control:#ffffff0d;--frame-control-hover:#ffffff17}
+/* In the dark theme the page is a charcoal sheet on the near-black frame, and what it holds sits one step above: three
+   clearly separate levels, where a sheet as dark as the frame only showed as an outline. */
+:root[data-theme=dark]{--bg:#17181c;--surface:#1e1f24;--surface2:#25272d;--surface3:#2e3037}
+:root[data-theme=light]{--frame:#eceef3;--panel-line:#dde1ea;--nav-hover:#0f1c3a0d;--nav-active:#fff;--frame-control:#0f1c3a0f;--frame-control-hover:#0f1c3a1a}
+html:root:not([data-focus-widget]),html:root:not([data-focus-widget]) body{background:var(--frame)}
+.app-shell{background:var(--frame)}
+
+/* Menu: part of the frame, no edge of its own; one pill per page */
+.app-shell .sidebar{background:transparent;border-right:0;padding:0 8px 10px 12px;gap:0}
+.app-shell:not(.sidebar-compact) .sidebar{width:232px;min-width:232px}
+.app-shell.sidebar-compact .sidebar{width:76px;min-width:76px;padding:0 12px 10px}
+.app-shell .sidebar-identity{height:60px;min-height:60px;margin:0 0 10px;padding:0 6px;flex-shrink:0}
+.app-shell.sidebar-compact .sidebar-identity{flex-direction:row;justify-content:center;gap:0;margin-bottom:10px}
+.app-shell .brand{gap:11px}
+.app-shell .brand img{width:30px;height:30px}
+.app-shell .brand>span{font-size:16px;font-weight:600;letter-spacing:-.3px}
+.app-shell .brand small{font-size:10.5px;margin-top:0}
+.sidebar nav{display:flex;flex-direction:column;gap:2px;margin:0}
+.app-shell .sidebar .nav-item{min-height:40px;margin:0;padding:9px 12px;gap:13px;border:0;border-radius:12px;background:none;box-shadow:none;color:color-mix(in srgb,var(--text) 82%,var(--muted));font:500 13.5px Poppins,sans-serif}
+.app-shell .sidebar .nav-item>svg{flex-shrink:0;color:var(--muted);transition:color var(--t-base) var(--ease-out)}
+.app-shell .sidebar .nav-item:hover{background:var(--nav-hover);color:var(--text)}
+.app-shell .sidebar .nav-item:hover>svg{color:var(--text)}
+.app-shell .sidebar .nav-item.active{background:var(--nav-active);color:var(--text);font-weight:600;border:0;box-shadow:none}
+.app-shell .sidebar .nav-item.active:before{content:none}
+.app-shell .sidebar .nav-item.active>svg{color:var(--accent)}
+:root[data-theme=light] .app-shell .sidebar .nav-item.active{background:var(--nav-active);color:var(--text);box-shadow:0 1px 2px #17264a14,0 0 0 1px #17264a0a}
+.app-shell .sidebar .nav-item small{min-width:20px;padding:1px 6px;border:0;border-radius:99px;background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted);font:600 10px Poppins,sans-serif;text-align:center}
+.app-shell .sidebar .nav-item.active small{color:var(--text)}
+.app-shell.sidebar-compact .sidebar .nav-item{padding:8px;justify-content:center}
+/* The name of a group of pages; a thin line when the menu only shows icons */
+.nav-section{display:flex;align-items:center;height:28px;margin:16px 0 4px;padding:0 12px;color:var(--muted);font:500 11px Poppins,sans-serif;letter-spacing:.2px;user-select:none}
+.sidebar-compact .nav-section{height:1px;margin:12px 10px;padding:0;background:var(--line)}
+.sidebar-compact .nav-section>span{display:none}
+.app-shell .sidebar-bottom{margin-top:auto;padding-top:16px;display:flex;flex-direction:column;gap:2px}
+.app-shell .sidebar-profile{width:100%;margin:8px 0 0;padding:8px 10px;border-top:0;border-radius:12px;gap:11px;transition:background-color var(--t-base) var(--ease-out)}
+.app-shell .sidebar-profile:hover,.app-shell .sidebar-profile.active{background:var(--nav-hover)}
+.app-shell.sidebar-compact .sidebar-profile{padding:8px 0;justify-content:center}
+
+/* Bar above the page: the menu's switch, the search in the middle, the theme */
+.shell-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,540px) minmax(0,1fr);align-items:center;gap:12px;height:60px;flex-shrink:0;padding:0 12px 0 4px}
+.shell-bar-side{display:flex;align-items:center;gap:8px;min-width:0}
+.shell-bar-side.is-end{justify-content:flex-end}
+.app-shell .shell-button{width:36px;min-width:36px;height:36px;border-radius:99px;border:0;background:var(--frame-control);color:color-mix(in srgb,var(--text) 70%,var(--muted));opacity:1;transition:background-color var(--t-base) var(--ease-out),color var(--t-base) var(--ease-out)}
+.app-shell .shell-button:hover{background:var(--frame-control-hover);color:var(--text)}
+.app-shell .shell-bar .sidebar-search{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:38px;min-height:38px;margin:0;padding:0 8px 0 15px;border:1px solid transparent;border-radius:99px;background:var(--frame-control);box-shadow:none;color:var(--muted);font:400 12.5px Poppins,sans-serif;transition:background-color var(--t-base) var(--ease-out),border-color var(--t-base) var(--ease-out)}
+.app-shell .shell-bar .sidebar-search:hover{background:var(--frame-control-hover);border-color:transparent;box-shadow:none}
+.app-shell .shell-bar .sidebar-search>span{display:block;flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-shell .shell-bar .sidebar-search>kbd{display:block;padding:3px 8px;border:0;border-radius:99px;background:var(--frame-control);color:var(--muted);font:500 10px 'IBM Plex Sans',sans-serif;opacity:1;white-space:nowrap}
+
+/* The page: a rounded panel in the frame. The panel stays still; only what is inside moves when the page changes */
+.content-panel{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;margin:0 10px 10px 0;border:1px solid var(--panel-line);border-radius:18px;background:var(--bg);box-shadow:0 10px 40px -20px #000;overflow:hidden}
+:root[data-theme=light] .content-panel{box-shadow:0 1px 2px #17264a0d,0 12px 34px -22px #17264a40}
+:root[data-radius=compact] .content-panel{border-radius:10px}
+:root[data-radius=round] .content-panel{border-radius:22px}
+.content-panel>.main-content{flex:1;min-height:0}
+.workspace>.save-banner{margin:0 10px 8px 0;border-radius:12px}
+@media(max-width:1200px){.app-shell:not(.sidebar-compact) .sidebar{width:204px;min-width:204px}.shell-bar{grid-template-columns:auto minmax(0,1fr) auto}}
+@media(max-height:760px){.app-shell .sidebar .nav-item{min-height:34px;padding-block:6px}.nav-section{margin-top:10px}.shell-bar,.app-shell .sidebar-identity{height:52px;min-height:52px}}
+@media print{.shell-bar{display:none}.content-panel{margin:0;border:0;border-radius:0;box-shadow:none;overflow:visible}}

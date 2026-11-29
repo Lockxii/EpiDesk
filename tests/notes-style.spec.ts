@@ -17,7 +17,9 @@ const select=(page:Page,start:number,end:number)=>page.getByRole('textbox',{name
 for(const [density,width] of [['compact',1100],['normal',1400],['comfortable',1720],['comfortable',2160]] as const)test(`the Notes page fills the whole content area (${density}, ${width} px)`,async({page})=>{
   await page.setViewportSize({width,height:900});await open(page,data=>{data.settings.density=density;data.settings.radius='round';});
   await expect(page.locator('html')).toHaveAttribute('data-density',density);
-  await expect.poll(async()=>{const side=(await page.locator('.sidebar').boundingBox())!,layout=(await page.locator('.notes-v3-layout').boundingBox())!;return [Math.round(layout.x-side.x-side.width),Math.round(layout.y),Math.round(layout.x+layout.width),Math.round(layout.y+layout.height)];}).toEqual([0,0,width,900]);
+  // The page fills its panel (only the panel's own 1 px line around), and the panel goes from the menu to 10 px before the window's edges.
+  await expect.poll(async()=>{const panel=(await page.locator('.content-panel').boundingBox())!,layout=(await page.locator('.notes-v3-layout').boundingBox())!;return [Math.round(layout.x-panel.x),Math.round(layout.y-panel.y),Math.round(panel.x+panel.width-layout.x-layout.width),Math.round(panel.y+panel.height-layout.y-layout.height)];}).toEqual([1,1,1,1]);
+  await expect.poll(async()=>{const side=(await page.locator('.sidebar').boundingBox())!,panel=(await page.locator('.content-panel').boundingBox())!;return [Math.round(panel.x-side.x-side.width),Math.round(panel.x+panel.width),Math.round(panel.y+panel.height)];}).toEqual([0,width-10,890]);
   await expect(page.getByRole('button',{name:'Nouvelle note',exact:true})).toBeVisible();
   // The text column keeps its readable width and the title lines up with it.
   const [title,body]=await Promise.all([page.getByLabel('Titre de la note').boundingBox(),page.getByRole('textbox',{name:'Contenu de la note'}).boundingBox()]);
@@ -119,4 +121,54 @@ test('the sanitizer keeps text colour and highlight only, and readers see plain 
   expect(result.mark).toBe('<p><mark>m</mark></p>');
   expect(result.text.replace(/\s+/g,' ').trim()).toBe('Un mot clé.');
   expect(result.md).toBe('Un mot **clé**.\n');
+});
+
+
+test('custom text and highlight colours preserve the selection and survive saving',async({page})=>{
+  await open(page);await select(page,3,12);
+  await page.getByRole('button',{name:'Couleur du texte',exact:true}).click();
+  await page.getByRole('button',{name:'Texte personnalisé',exact:true}).click();
+  const custom=page.getByRole('dialog',{name:'Texte personnalisé',exact:true});
+  await custom.getByLabel('Code hexadécimal').fill('#12ab78');await custom.getByRole('button',{name:'Appliquer',exact:true}).click();
+  await expect.poll(()=>saved(page)).toContain('rgb(18, 171, 120)');
+  await select(page,3,12);await page.getByRole('button',{name:'Surlignage',exact:true}).click();
+  await page.getByLabel('Intensité du surlignage').fill('65');
+  await page.getByRole('button',{name:'Surlignage personnalisé',exact:true}).click();
+  const highlight=page.getByRole('dialog',{name:'Surlignage personnalisé',exact:true});
+  await highlight.getByLabel('Code hexadécimal').fill('#b654e2');await highlight.getByRole('button',{name:'Appliquer',exact:true}).click();
+  await expect.poll(()=>saved(page)).toContain('rgba(182, 84, 226, 0.65)');
+  expect(await saved(page)).toContain('rgb(18, 171, 120)');
+  await page.reload();await page.getByRole('navigation',{name:'Navigation principale'}).getByRole('button',{name:'Notes',exact:true}).click();
+  expect(await saved(page)).toContain('rgba(182, 84, 226, 0.65)');
+});
+
+test('note tasks can be added and checked by mouse and keyboard without persisting controls',async({page})=>{
+  const body=await open(page,data=>{data.notes[0].body='<p>Relire les cours</p>';});
+  await body.click();await page.getByRole('button',{name:'Liste de tâches',exact:true}).click();
+  const task=body.getByRole('checkbox',{name:'Tâche : Relire les cours'});
+  await expect(task).toHaveAttribute('aria-checked','false');await task.click();
+  await expect(task).toHaveAttribute('aria-checked','true');await expect.poll(()=>saved(page)).toContain('data-checked="true"');
+  expect(await saved(page)).not.toContain('<button');
+  await task.focus();await page.keyboard.press('Space');await expect(task).toHaveAttribute('aria-checked','false');
+  await expect.poll(()=>saved(page)).not.toContain('data-checked');
+  await task.focus();await page.keyboard.press('Enter');await expect.poll(()=>saved(page)).toContain('data-checked="true"');
+  await page.reload();await page.getByRole('navigation',{name:'Navigation principale'}).getByRole('button',{name:'Notes',exact:true}).click();
+  await expect(body.getByRole('checkbox',{name:'Tâche : Relire les cours'})).toHaveAttribute('aria-checked','true');
+  await body.click();await page.keyboard.press('Control+End');await page.keyboard.press('Enter');await page.keyboard.type('Tester le programme');
+  await expect(body.getByRole('checkbox',{name:'Tâche : Tester le programme'})).toHaveAttribute('aria-checked','false');
+  await page.keyboard.press('Control+Enter');await expect(body.getByRole('checkbox',{name:'Tâche : Tester le programme'})).toHaveAttribute('aria-checked','true');
+});
+
+test('Notes and Agents sidebars resize with the keyboard and pointer and keep independent widths',async({page})=>{
+  await open(page,data=>{data.agents.push({id:'local',name:'Bonsai',provider:'local',endpoint:'http://127.0.0.1',model:'test',system:'',color:'#ffffff',connection:'api',thinking:false,folders:[],autoWrite:false});});
+  const notes=page.getByRole('separator',{name:'Largeur de la liste des notes'});
+  await notes.focus();await page.keyboard.press('ArrowRight');await expect(notes).toHaveAttribute('aria-valuenow','270');
+  const rect=(await notes.boundingBox())!;await page.mouse.move(rect.x+5,rect.y+100);await page.mouse.down();await page.mouse.move(rect.x+75,rect.y+100);await page.mouse.up();
+  await expect(notes).toHaveAttribute('aria-valuenow','340');
+  expect(Math.round((await page.locator('.notes-v3-sidebar').boundingBox())!.width)).toBe(340);
+  await page.getByRole('navigation',{name:'Outils'}).getByRole('button',{name:'Agents',exact:true}).click();
+  const agents=page.getByRole('separator',{name:'Largeur de la liste des conversations'});await agents.focus();await page.keyboard.press('Shift+ArrowRight');
+  await expect(agents).toHaveAttribute('aria-valuenow','270');
+  await page.reload();await page.getByRole('navigation',{name:'Outils'}).getByRole('button',{name:'Agents',exact:true}).click();await expect(agents).toHaveAttribute('aria-valuenow','270');
+  await page.getByRole('navigation',{name:'Navigation principale'}).getByRole('button',{name:'Notes',exact:true}).click();await expect(notes).toHaveAttribute('aria-valuenow','340');
 });
